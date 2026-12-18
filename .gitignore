@@ -1,0 +1,13 @@
+# Keep application source code and local build artifacts out of git (closed source)
+fluid_cursor/
+run.py
+build_exe.py
+config.json
+website.html
+build/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.spec
+.fluid_cursor.pid

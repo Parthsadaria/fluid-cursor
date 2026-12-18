@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fluid Cursor — Free Liquid Mouse Cursor for Windows 10 &amp; 11</title>
+  <meta
+    name="description"
+    content="Turn your stiff Windows pointer into a smooth, liquid cursor that stretches as you glide, morphs across 13 cursor shapes, and includes 5-layer crash protection. Free for Windows 10 &amp; 11."
+  />
+  <meta
+    name="keywords"
+    content="Fluid Cursor, liquid cursor Windows 11, custom mouse cursor Windows 10, animated cursor, presentation spotlight cursor, click ripple Windows, PyQt6 cursor overlay"
+  />
+  <meta name="author" content="Parth Sadaria" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#0B0B0D" />
+  <link rel="canonical" href="https://fluid-cursor.vercel.app/" />
+
+  <!-- Favicons -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico" />
+  <link rel="apple-touch-icon" href="favicon.ico" />
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Fluid Cursor" />
+  <meta property="og:title" content="Fluid Cursor — Make Your Windows Mouse Liquid" />
+  <meta
+    property="og:description"
+    content="Smooth mercury physics, 13 morphing cursor shapes, presentation spotlight rings, multi-monitor DPI matching, and zero-lag click-through rendering for Windows 10 &amp; 11."
+  />
+  <meta property="og:url" content="https://fluid-cursor.vercel.app/" />
+  <meta property="og:image" content="https://fluid-cursor.vercel.app/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Fluid Cursor rounded dart preview for Windows 10 and 11" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Fluid Cursor — Make Your Windows Mouse Liquid" />
+  <meta
+    name="twitter:description"
+    content="Free liquid mouse cursor for Windows 10 &amp; 11 with 64-sample continuous morphing, zero lag, and 5-layer crash safety."
+  />
+  <meta name="twitter:image" content="https://fluid-cursor.vercel.app/og-image.png" />
+
+  <!-- Structured Data (SoftwareApplication + FAQPage) -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "Fluid Cursor",
+          "operatingSystem": "Windows 10, Windows 11",
+          "applicationCategory": "UtilitiesApplication",
+          "softwareVersion": "1.0.0",
+          "url": "https://fluid-cursor.vercel.app/",
+          "downloadUrl": "https://fluid-cursor.vercel.app/downloads/FluidCursor-v1.0.0-win64.zip",
+          "description": "Free lightweight liquid mouse cursor overlay for Windows 10 and 11 with continuous 64-sample Catmull-Rom morphing, presentation spotlight mode, multi-monitor DPI scaling, and 5-layer crash recovery.",
+          "author": {
+            "@type": "Person",
+            "name": "Parth Sadaria"
+          },
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+          }
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "What if the app crashes? Will my mouse disappear?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. An out-of-process safety watchdog restores the normal Windows cursor automatically in under 0.1 seconds if the app closes unexpectedly, and Ctrl + Alt + Q forces an instant reset anytime."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Does it mess up games or design apps like Figma?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. Whenever a game hides the mouse or an app uses its own custom cursor, Fluid Cursor steps aside automatically, and you can add any app or site to your ignore list."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Does it add any mouse lag or slow down my PC?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Zero lag. The hotspot stays locked to your real Windows pointer, clicks pass straight through, and when stationary it sleeps with near 0% CPU."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Will it remember my settings after I restart Windows?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. Every slider, theme, and toggle saves automatically to config.json, and Start with Windows can be enabled from the system tray or settings panel."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+
+  <!-- Fonts: Plus Jakarta Sans (clean geometric display), DM Sans (open legible body), IBM Plex Mono (clean badges) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tailwind-config.js"></script>
+
+  <!-- Animation, Smooth Scroll & Confetti Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>
+  <script src="https://unpkg.com/lenis@1.1.18/dist/lenis.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
+
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+
+<body class="font-sans bg-paper text-ink">
+  <!-- Global Live Click-Through Fluid Cursor Canvas -->
+  <canvas id="fluid-cursor-canvas" aria-hidden="true"></canvas>
+
+  <!-- Custom Toast Notifications -->
+  <div
+    id="toast-stack"
+    class="fixed bottom-5 right-5 z-[10000] flex flex-col gap-2 pointer-events-none max-w-[90vw]"
+    aria-live="polite"
+  ></div>
+
+  <!-- ===================================================================== -->
+  <!-- FLOATING NAV BAR                                                      -->
+  <!-- ===================================================================== -->
+  <header class="fixed top-4 inset-x-0 z-50 px-3 sm:px-6 pointer-events-none">
+    <nav
+      class="pointer-events-auto mx-auto max-w-6xl flex items-center justify-between gap-2 rounded-full bg-white/90 backdrop-blur-xl border-2 border-ink shadow-stampsm px-3 sm:px-4 py-2"
+    >
+      <a
+        href="#top"
+        data-cursor="pointer"
+        class="flex items-center gap-2.5 pl-0.5 pr-2 py-0.5 rounded-full hover:bg-bone transition"
+      >
+        <span class="w-8 h-8 rounded-full bg-ink flex items-center justify-center shrink-0">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M5.4 3.6C6.5 3.4 7.5 3.9 8.4 4.5L18.6 11.3C19.8 12.2 19.6 14.0 18.1 14.4L13.1 15.0C12.3 15.2 11.7 15.8 11.2 16.6L8.8 20.1C7.7 21.1 6.3 20.4 6.1 19.0L4.5 5.4C4.3 4.3 4.7 3.7 5.4 3.6Z"
+              fill="#0B0B0D"
+              stroke="#FFFFFF"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span class="font-display font-bold text-lg tracking-tight leading-none">
+          fluid<span class="text-figblue">.</span>
+        </span>
+      </a>
+
+      <div class="hidden md:flex items-center gap-1 text-sm font-semibold text-zinc-700">
+        <a href="#compare" data-cursor="pointer" class="px-3.5 py-1.5 rounded-full hover:bg-bone hover:text-ink transition">Compare</a>
+        <a href="#playground" data-cursor="pointer" class="px-3.5 py-1.5 rounded-full hover:bg-bone hover:text-ink transition">Playground</a>
+        <a href="#states" data-cursor="pointer" class="px-3.5 py-1.5 rounded-full hover:bg-bone hover:text-ink transition">Shapes</a>
+        <a href="#tech" data-cursor="pointer" class="px-3.5 py-1.5 rounded-full hover:bg-bone hover:text-ink transition">Features</a>
+        <a href="#setup" data-cursor="pointer" class="px-3.5 py-1.5 rounded-full hover:bg-bone hover:text-ink transition">Install</a>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          id="nav-cursor-toggle"
+          type="button"
+          data-cursor="pointer"
+          aria-pressed="true"
+          class="hidden sm:inline-flex items-center gap-2 rounded-full border border-ink/15 bg-bone hover:bg-zinc-200/70 pl-3 pr-1.5 py-1 text-xs font-semibold text-ink transition"
+          title="Toggle fluid cursor on this page"
+        >
+          <span>Cursor</span>
+          <span id="nav-cursor-track" class="nav-toggle-track" data-on="true" aria-hidden="true">
+            <span class="nav-toggle-thumb"></span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-open-download
+          data-cursor="pointer"
+          class="inline-flex items-center gap-1.5 rounded-full bg-ink hover:bg-figblue text-white px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold transition active:scale-95"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          <span>Download</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- ===================================================================== -->
+    <!-- HERO SECTION (Interactive Prism Glass WebGL Shader)                   -->
+    <!-- ===================================================================== -->
+    <section
+      id="hero-section"
+      class="relative min-h-[94vh] flex flex-col justify-center overflow-hidden pt-28 pb-16 px-4 sm:px-6 border-b-2 border-ink bg-paper"
+    >
+      <canvas
+        id="hero-shader-canvas"
+        class="pointer-events-none absolute inset-0 w-full h-full block"
+        aria-hidden="true"
+      ></canvas>
+
+      <!-- Subtle floating coordinates / speed pills (desktop) -->
+      <div class="pointer-events-none hidden lg:flex items-center justify-between absolute top-24 inset-x-8 z-10 text-xs font-semibold text-zinc-700">
+        <div class="rounded-full bg-white/90 backdrop-blur-md border-2 border-ink px-3.5 py-1.5 shadow-stampsm">
+          Move fast &amp; click anywhere
+        </div>
+        <div id="hero-coords" class="rounded-full bg-white/90 backdrop-blur-md border-2 border-ink px-3.5 py-1.5 shadow-stampsm font-mono text-[11px]">
+          Windows 10 &amp; 11
+        </div>
+      </div>
+
+      <!-- Figma-style playful floating stickers -->
+      <div class="hero-sticker pointer-events-none hidden xl:block absolute left-10 bottom-24 z-10 -rotate-3">
+        <div class="rounded-2xl bg-figamber border-2 border-ink shadow-stamp px-4 py-2.5">
+          <div class="text-xs font-extrabold tracking-tight text-ink">Zero lag</div>
+          <div class="text-[11px] font-medium text-ink/80">Tip stays locked on target</div>
+        </div>
+      </div>
+
+      <div class="hero-sticker pointer-events-none hidden xl:block absolute right-10 bottom-28 z-10 rotate-2">
+        <div class="rounded-2xl bg-figmint border-2 border-ink shadow-stamp px-4 py-2.5">
+          <div class="text-xs font-extrabold tracking-tight text-ink">Always safe</div>
+          <div class="text-[11px] font-medium text-ink/80">Ctrl+Alt+Q resets anytime</div>
+        </div>
+      </div>
+
+      <!-- Center Editorial Hero Stack -->
+      <div class="relative z-10 mx-auto max-w-4xl text-center">
+        <div class="hero-stagger inline-flex items-center gap-2 rounded-full bg-white/95 border-2 border-ink shadow-stampsm px-4 py-1.5 text-xs font-bold mb-6">
+          <span class="rounded-full bg-figblue text-white px-2.5 py-0.5 text-[11px] font-bold">FREE</span>
+          <span>For Windows 10 &amp; 11</span>
+          <span class="text-zinc-300">•</span>
+          <span id="hero-speed-pill" class="text-figviolet font-bold">Try flicking your mouse</span>
+        </div>
+
+        <h1 class="hero-stagger font-display font-extrabold text-5xl sm:text-7xl lg:text-[5.25rem] leading-[1.03] tracking-[-0.028em] text-ink">
+          Your mouse cursor,<br />
+          finally
+          <span class="relative inline-block px-3.5 py-0.5 rounded-2xl bg-figamber border-2 border-ink shadow-stampsm -rotate-1">
+            liquid.
+          </span>
+        </h1>
+
+        <p class="hero-stagger mx-auto mt-6 max-w-xl text-base sm:text-lg font-medium text-zinc-800 leading-relaxed bg-white/85 backdrop-blur-md rounded-2xl px-5 py-3 border border-ink/10 shadow-sm">
+          A soft black arrow when you move slow. A stretchy liquid drop when you flick fast.
+          Snaps right back the second you stop.
+        </p>
+
+        <div class="hero-stagger mt-8 flex flex-wrap items-center justify-center gap-3.5">
+          <button
+            type="button"
+            data-open-download
+            data-cursor="pointer"
+            class="press-btn inline-flex items-center gap-2.5 rounded-2xl bg-figblue text-white border-2 border-ink shadow-stamp px-7 py-4 text-base font-bold"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span>Download for Windows</span>
+          </button>
+
+          <a
+            href="#playground"
+            data-cursor="pointer"
+            class="press-btn inline-flex items-center gap-2 rounded-2xl bg-white text-ink border-2 border-ink shadow-stamp px-6 py-4 text-base font-bold"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="text-figviolet" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+            <span>Try it live</span>
+          </a>
+        </div>
+
+        <div class="hero-stagger mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-semibold text-zinc-700">
+          <span class="inline-flex items-center gap-1.5 bg-white/80 rounded-full px-3 py-1 border border-ink/10">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="text-figmint" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            Works everywhere
+          </span>
+          <span class="inline-flex items-center gap-1.5 bg-white/80 rounded-full px-3 py-1 border border-ink/10">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="text-figmint" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            Super lightweight
+          </span>
+          <span class="inline-flex items-center gap-1.5 bg-white/80 rounded-full px-3 py-1 border border-ink/10">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="text-figmint" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            100% free for Windows
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SCROLLING MARQUEE STRIP                                               -->
+    <!-- ===================================================================== -->
+    <div class="bg-ink text-white py-3.5 border-b-2 border-ink overflow-hidden select-none">
+      <div class="ticker-track items-center gap-8 text-xs sm:text-sm font-bold tracking-wide">
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figblue"></span>SILKY SMOOTH</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figamber"></span>STAYS OVER ALT+TAB</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figmint"></span>ZERO LAG</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figcoral"></span>13 MORPHING SHAPES</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figviolet"></span>STEPS ASIDE FOR GAMES</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figblue"></span>WORKS ON 4K SCREENS</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figamber"></span>AUTO-SAVES YOUR STYLE</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figmint"></span>CRASH-SAFE RESET</span>
+        <!-- Duplicate for seamless loop -->
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figblue"></span>SILKY SMOOTH</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figamber"></span>STAYS OVER ALT+TAB</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figmint"></span>ZERO LAG</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figcoral"></span>13 MORPHING SHAPES</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figviolet"></span>STEPS ASIDE FOR GAMES</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figblue"></span>WORKS ON 4K SCREENS</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figamber"></span>AUTO-SAVES YOUR STYLE</span>
+        <span class="inline-flex items-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-figmint"></span>CRASH-SAFE RESET</span>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BEFORE / AFTER COMPARISON SLIDER                                      -->
+    <!-- ===================================================================== -->
+    <section id="compare" class="py-20 sm:py-24 px-4 sm:px-6 bg-paper">
+      <div class="mx-auto max-w-6xl">
+        <div class="reveal-head flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-figcoral text-white border-2 border-ink px-3.5 py-1 text-xs font-bold mb-3">
+              Before vs After
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-5xl leading-[1.08] tracking-[-0.022em]">
+              Once you see it, you can't go back.
+            </h2>
+          </div>
+          <p class="text-sm sm:text-base text-zinc-600 max-w-sm">
+            Drag the slider left or right. Same exact path, totally different feel.
+          </p>
+        </div>
+
+        <div
+          id="compare-frame"
+          class="relative h-[300px] sm:h-[380px] rounded-3xl border-2 border-ink shadow-stamp overflow-hidden select-none bg-bone"
+        >
+          <canvas id="compare-canvas" class="absolute inset-0 block w-full h-full"></canvas>
+
+          <div class="pointer-events-none absolute top-4 left-4 rounded-full bg-white border-2 border-ink px-3.5 py-1 text-xs font-bold shadow-stampsm">
+            Default Windows
+          </div>
+          <div class="pointer-events-none absolute top-4 right-4 rounded-full bg-figblue text-white border-2 border-ink px-3.5 py-1 text-xs font-bold shadow-stampsm">
+            Fluid Cursor
+          </div>
+
+          <!-- Draggable divider -->
+          <div
+            id="compare-divider"
+            class="absolute inset-y-0 w-0.5 bg-ink z-20 pointer-events-none"
+            style="left: 50%;"
+          >
+            <button
+              id="compare-handle"
+              type="button"
+              data-cursor="resize_h"
+              aria-label="Drag to compare cursors"
+              class="pointer-events-auto absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-figamber border-2 border-ink shadow-stampsm flex items-center justify-center hover:scale-110 transition"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="text-ink" aria-hidden="true"><path d="m9 7-5 5 5 5"/><path d="m15 7 5 5-5 5"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- INTERACTIVE PLAYGROUND + STYLE INSPECTOR                              -->
+    <!-- ===================================================================== -->
+    <section id="playground" class="py-20 sm:py-24 px-4 sm:px-6 bg-bone border-y-2 border-ink overflow-x-clip">
+      <div class="mx-auto max-w-6xl">
+        <div class="reveal-head flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-figviolet text-white border-2 border-ink px-3.5 py-1 text-xs font-bold mb-3">
+              Live Playground
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-5xl leading-[1.08] tracking-[-0.022em]">
+              Dial in your exact vibe.
+            </h2>
+          </div>
+          <p class="text-sm sm:text-base text-zinc-600 max-w-sm">
+            Whip your mouse inside the white box and tweak the sliders live. Everything you set here can be saved right into the app.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <!-- Left: Bounded White Sandbox Canvas -->
+          <div class="lg:col-span-7 min-w-0 flex flex-col rounded-3xl border-2 border-ink bg-white shadow-stamp overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-bone border-b-2 border-ink">
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-demo-path="figure8" data-cursor="pointer" class="demo-path-btn rounded-full bg-ink text-white px-3 py-1 text-xs font-bold transition">Figure-8</button>
+                <button type="button" data-demo-path="circle" data-cursor="pointer" class="demo-path-btn rounded-full bg-white border border-ink/20 text-ink hover:bg-zinc-200 px-3 py-1 text-xs font-bold transition">Circles</button>
+                <button type="button" data-demo-path="whip" data-cursor="pointer" class="demo-path-btn rounded-full bg-white border border-ink/20 text-ink hover:bg-zinc-200 px-3 py-1 text-xs font-bold transition">Fast Flick</button>
+              </div>
+              <div class="flex items-center gap-2 text-xs font-bold">
+                <span id="pg-speed-tag" class="rounded-full bg-white border border-ink/20 px-2.5 py-1 font-mono text-[11px] text-zinc-700">Idle</span>
+                <button id="pg-clear-btn" type="button" data-cursor="pointer" class="rounded-full bg-white border border-ink/20 hover:bg-zinc-200 px-2.5 py-1 text-[11px] font-bold">Reset</button>
+              </div>
+            </div>
+
+            <div class="relative h-[300px] sm:h-[360px] lg:flex-1 min-h-0 w-full dot-grid-fine overflow-hidden">
+              <canvas id="playground-canvas" class="absolute inset-0 block w-full h-full"></canvas>
+              <div class="pointer-events-none absolute bottom-3 left-3 rounded-full bg-white/90 border border-ink/15 px-3 py-1 text-[11px] font-semibold text-zinc-600">
+                Move fast in circles to see it stretch
+              </div>
+            </div>
+
+            <div class="px-4 py-3 bg-bone border-t-2 border-ink flex items-center gap-3">
+              <span class="text-xs font-bold text-zinc-700 shrink-0">Liquid melt</span>
+              <div class="flex-1 h-2.5 rounded-full bg-white border border-ink/20 overflow-hidden">
+                <div id="pg-morph-bar" class="h-full bg-figblue transition-[width] duration-75" style="width: 0%;"></div>
+              </div>
+              <span id="pg-morph-pct" class="font-mono text-xs font-bold text-ink w-10 text-right">0%</span>
+            </div>
+          </div>
+
+          <!-- Right: Dark Glass Inspector -->
+          <div class="lg:col-span-5 min-w-0 rounded-3xl border-2 border-ink bg-[#121318] text-white shadow-stamp p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <div class="space-y-5">
+              <!-- Quick Feel Presets -->
+              <div>
+                <div class="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Quick Feel</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <button type="button" data-preset="snappy" data-cursor="pointer" class="preset-btn rounded-xl bg-white text-ink font-bold text-xs py-2 border border-white transition">Snappy</button>
+                  <button type="button" data-preset="liquid" data-cursor="pointer" class="preset-btn rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs py-2 border border-white/15 transition">Liquid</button>
+                  <button type="button" data-preset="subtle" data-cursor="pointer" class="preset-btn rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs py-2 border border-white/15 transition">Subtle</button>
+                </div>
+              </div>
+
+              <!-- Themes -->
+              <div>
+                <div class="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Color Theme</div>
+                <div class="grid grid-cols-4 gap-2">
+                  <button type="button" data-theme="dark" data-cursor="pointer" class="theme-card rounded-xl bg-white/15 border-2 border-figblue p-2 flex flex-col items-center gap-1.5 transition">
+                    <span class="w-5 h-5 rounded-full bg-[#0B0B0D] border-2 border-white"></span>
+                    <span class="text-[11px] font-bold">Dark</span>
+                  </button>
+                  <button type="button" data-theme="light" data-cursor="pointer" class="theme-card rounded-xl bg-white/5 hover:bg-white/10 border-2 border-transparent p-2 flex flex-col items-center gap-1.5 transition">
+                    <span class="w-5 h-5 rounded-full bg-white border-2 border-zinc-600"></span>
+                    <span class="text-[11px] font-bold">Light</span>
+                  </button>
+                  <button type="button" data-theme="frost" data-cursor="pointer" class="theme-card rounded-xl bg-white/5 hover:bg-white/10 border-2 border-transparent p-2 flex flex-col items-center gap-1.5 transition">
+                    <span class="w-5 h-5 rounded-full bg-slate-600/70 border-2 border-white/80"></span>
+                    <span class="text-[11px] font-bold">Frost</span>
+                  </button>
+                  <button type="button" data-theme="accent" data-cursor="pointer" class="theme-card rounded-xl bg-white/5 hover:bg-white/10 border-2 border-transparent p-2 flex flex-col items-center gap-1.5 transition">
+                    <span class="w-5 h-5 rounded-full bg-[#1A5CF6] border-2 border-white"></span>
+                    <span class="text-[11px] font-bold">Blue</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Live Sliders -->
+              <div class="space-y-3">
+                <div>
+                  <div class="flex justify-between text-xs font-semibold mb-1.5">
+                    <span class="text-zinc-300">Stretchiness</span>
+                    <span id="val-stretch" class="font-mono text-figamber">1.0x</span>
+                  </div>
+                  <input id="sl-stretch" type="range" min="0.2" max="2.5" step="0.05" value="1.0" class="inspector-slider" data-cursor="resize_h" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-xs font-semibold mb-1.5">
+                    <span class="text-zinc-300">Snap Back Speed</span>
+                    <span id="val-snap" class="font-mono text-figamber">1.0x</span>
+                  </div>
+                  <input id="sl-snap" type="range" min="0.3" max="2.5" step="0.05" value="1.0" class="inspector-slider" data-cursor="resize_h" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-xs font-semibold mb-1.5">
+                    <span class="text-zinc-300">Trigger Speed</span>
+                    <span id="val-thresh" class="font-mono text-figamber">Medium</span>
+                  </div>
+                  <input id="sl-thresh" type="range" min="80" max="600" step="10" value="220" class="inspector-slider" data-cursor="resize_h" />
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <div class="flex justify-between text-xs font-semibold mb-1.5">
+                      <span class="text-zinc-300">Size</span>
+                      <span id="val-size" class="font-mono text-figamber">1.1x</span>
+                    </div>
+                    <input id="sl-size" type="range" min="0.7" max="1.9" step="0.02" value="1.08" class="inspector-slider" data-cursor="resize_h" />
+                  </div>
+                  <div>
+                    <div class="flex justify-between text-xs font-semibold mb-1.5">
+                      <span class="text-zinc-300">Motion Blur</span>
+                      <span id="val-blur" class="font-mono text-figamber">1.0x</span>
+                    </div>
+                    <input id="sl-blur" type="range" min="0" max="2.0" step="0.05" value="1.0" class="inspector-slider" data-cursor="resize_h" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Optional Effects (ALL OFF by default) -->
+              <div class="space-y-2.5 pt-2 border-t border-white/10">
+                <button id="tg-squish" type="button" data-cursor="pointer" class="w-full flex items-center justify-between text-left py-0.5">
+                  <div>
+                    <div class="text-xs font-bold text-white">Click Bounce</div>
+                    <div class="text-[11px] text-zinc-400">Tiny squeeze when clicking</div>
+                  </div>
+                  <span class="pill-switch" data-on="false"><span class="pill-switch-knob"></span></span>
+                </button>
+
+                <button id="tg-ripple" type="button" data-cursor="pointer" class="w-full flex items-center justify-between text-left py-0.5">
+                  <div>
+                    <div class="text-xs font-bold text-white">Click Rings</div>
+                    <div class="text-[11px] text-zinc-400">Pop a soft ring on each click</div>
+                  </div>
+                  <span class="pill-switch" data-on="false"><span class="pill-switch-knob"></span></span>
+                </button>
+
+                <button id="tg-presentation" type="button" data-cursor="pointer" class="w-full flex items-center justify-between text-left py-0.5">
+                  <div>
+                    <div class="text-xs font-bold text-white">Recording Spotlight</div>
+                    <div class="text-[11px] text-zinc-400">Soft glow for Looms &amp; demos</div>
+                  </div>
+                  <span class="pill-switch" data-on="false"><span class="pill-switch-knob"></span></span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              id="export-config-btn"
+              type="button"
+              data-cursor="pointer"
+              class="w-full rounded-xl bg-figmint hover:bg-emerald-400 text-ink font-bold text-xs py-3 flex items-center justify-center gap-2 transition active:scale-95"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>Save My Settings File</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SINGLE-SHAPE MORPH SCRUBBER                                           -->
+    <!-- ===================================================================== -->
+    <section id="morph" class="py-20 sm:py-24 px-4 sm:px-6 bg-paper">
+      <div class="mx-auto max-w-6xl">
+        <div class="rounded-3xl border-2 border-ink bg-white shadow-stamp p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div class="lg:col-span-5 space-y-5">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-figamber text-ink border-2 border-ink px-3.5 py-1 text-xs font-bold">
+              Never an image swap
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-4xl leading-[1.08] tracking-[-0.022em]">
+              One shape that actually melts.
+            </h2>
+            <p class="text-sm sm:text-base text-zinc-600 leading-relaxed">
+              Slow it down and scrub from 0% to 100%. Every curve smoothly reshapes itself instead of awkwardly flashing between two icons.
+            </p>
+
+            <div class="space-y-2.5 pt-2">
+              <div class="flex items-center justify-between text-xs font-bold">
+                <span>Arrow</span>
+                <span id="morph-scrub-val" class="rounded-full bg-ink text-white px-2.5 py-0.5 font-mono">0%</span>
+                <span>Liquid drop</span>
+              </div>
+              <input id="morph-scrubber" type="range" min="0" max="100" step="1" value="0" class="light-slider" data-cursor="resize_h" />
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button
+                id="morph-auto-btn"
+                type="button"
+                data-cursor="pointer"
+                class="rounded-full bg-ink text-white border-2 border-ink px-4 py-1.5 text-xs font-bold hover:bg-figblue transition"
+              >
+                Auto-play: ON
+              </button>
+              <button
+                id="morph-wireframe-btn"
+                type="button"
+                data-cursor="pointer"
+                class="rounded-full bg-bone text-ink border-2 border-ink px-4 py-1.5 text-xs font-bold hover:bg-figamber transition"
+              >
+                Show outline dots: OFF
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7 relative h-[260px] sm:h-[310px] rounded-2xl border-2 border-ink bg-bone draft-grid overflow-hidden">
+            <canvas id="morph-lab-canvas" class="absolute inset-0 block w-full h-full"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 13 LIVE MORPHING SHAPES GALLERY                                       -->
+    <!-- ===================================================================== -->
+    <section id="states" class="py-20 sm:py-24 px-4 sm:px-6 bg-paper border-t-2 border-ink">
+      <div class="mx-auto max-w-6xl">
+        <div class="reveal-head flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-figblue text-white border-2 border-ink px-3.5 py-1 text-xs font-bold mb-3">
+              13 Smooth Shapes
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-5xl leading-[1.08] tracking-[-0.022em]">
+              Hover any card to feel it change.
+            </h2>
+          </div>
+          <p class="text-sm sm:text-base text-zinc-600 max-w-sm">
+            Links, text boxes, window edges, loading rings — every Windows pointer gets the same soft, fluid upgrade.
+          </p>
+        </div>
+
+        <div id="states-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5"></div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- INTERACTIVE FEATURES BENTO (PLAYABLE MINI-DEMOS, SIMPLE LANGUAGE)     -->
+    <!-- ===================================================================== -->
+    <section id="tech" class="py-20 sm:py-24 px-4 sm:px-6 bg-bone border-t-2 border-ink overflow-x-clip">
+      <div class="mx-auto max-w-6xl">
+        <!-- Interactive WebGL Prism Header Banner -->
+        <div
+          id="bento-shader-banner"
+          class="reveal-head relative rounded-3xl border-2 border-ink bg-ink text-white shadow-stamp overflow-hidden mb-8 p-6 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5"
+        >
+          <canvas
+            id="bento-shader-canvas"
+            class="pointer-events-none absolute inset-0 w-full h-full block"
+            aria-hidden="true"
+          ></canvas>
+          <div class="relative z-10">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-figmint text-ink border-2 border-ink px-3.5 py-1 text-xs font-bold mb-3">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              Poke the cards
+            </span>
+            <h2 class="font-display font-extrabold text-3xl sm:text-5xl leading-[1.05] tracking-[-0.025em] text-white">
+              Built for everyday use.
+            </h2>
+          </div>
+          <div class="relative z-10 flex flex-wrap gap-2 text-xs font-bold">
+            <span class="rounded-full bg-black/55 backdrop-blur-md border border-white/25 px-3.5 py-1.5">Tiny memory</span>
+            <span class="rounded-full bg-black/55 backdrop-blur-md border border-white/25 px-3.5 py-1.5">Zero idle drain</span>
+            <span class="rounded-full bg-black/55 backdrop-blur-md border border-white/25 px-3.5 py-1.5 text-figamber">Butter smooth</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
+          <!-- Card 1: Playable Alt+Tab Switcher -->
+          <div class="bento-item md:col-span-7 rounded-3xl bg-figviolet text-white border-2 border-ink shadow-stamp p-6 sm:p-7 flex flex-col justify-between gap-5">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-ink text-figamber px-3 py-1 text-xs font-bold mb-3">
+                  Always Visible
+                </span>
+                <h3 class="font-display font-bold text-2xl sm:text-3xl tracking-tight leading-tight">
+                  Floats right over Alt+Tab.
+                </h3>
+                <p class="mt-1.5 text-white/85 text-sm font-medium">
+                  Never vanishes behind your Start Menu, Taskbar, or window switcher.
+                </p>
+              </div>
+              <button
+                id="alttab-toggle-btn"
+                type="button"
+                data-cursor="pointer"
+                class="rounded-full bg-figamber text-ink border-2 border-ink px-3.5 py-1.5 text-xs font-bold shadow-stampsm hover:brightness-105 transition active:translate-y-0.5"
+              >
+                Always on top: ON
+              </button>
+            </div>
+
+            <div
+              id="alttab-stage"
+              class="relative rounded-2xl bg-ink/90 border-2 border-ink p-4 overflow-hidden select-none"
+            >
+              <div class="flex items-center justify-between text-[11px] font-bold text-zinc-400 mb-3">
+                <span>Alt + Tab Switcher</span>
+                <span id="alttab-mode-badge" class="text-figmint">Cursor stays on top</span>
+              </div>
+
+              <div class="grid grid-cols-4 gap-2 relative z-10">
+                <button type="button" data-cursor="pointer" class="alttab-app-card rounded-xl bg-white/10 border-2 border-figamber p-2.5 text-left transition hover:bg-white/20">
+                  <div class="w-6 h-6 rounded-lg bg-figblue border border-ink mb-2"></div>
+                  <div class="text-[11px] font-bold text-white truncate">Browser</div>
+                </button>
+                <button type="button" data-cursor="pointer" class="alttab-app-card rounded-xl bg-white/10 border-2 border-transparent p-2.5 text-left transition hover:bg-white/20">
+                  <div class="w-6 h-6 rounded-lg bg-figcoral border border-ink mb-2"></div>
+                  <div class="text-[11px] font-bold text-white truncate">Notes</div>
+                </button>
+                <button type="button" data-cursor="pointer" class="alttab-app-card rounded-xl bg-white/10 border-2 border-transparent p-2.5 text-left transition hover:bg-white/20">
+                  <div class="w-6 h-6 rounded-lg bg-figmint border border-ink mb-2"></div>
+                  <div class="text-[11px] font-bold text-white truncate">Spotify</div>
+                </button>
+                <button type="button" data-cursor="pointer" class="alttab-app-card rounded-xl bg-white/10 border-2 border-transparent p-2.5 text-left transition hover:bg-white/20">
+                  <div class="w-6 h-6 rounded-lg bg-figviolet border border-white/40 mb-2"></div>
+                  <div class="text-[11px] font-bold text-white truncate">Figma</div>
+                </button>
+              </div>
+
+              <div
+                id="alttab-demo-cursor"
+                class="pointer-events-none absolute top-7 left-6 alttab-sweep transition-opacity duration-200 z-30"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M5.4 3.6C6.5 3.4 7.5 3.9 8.4 4.5L18.6 11.3C19.8 12.2 19.6 14.0 18.1 14.4L13.1 15.0C12.3 15.2 11.7 15.8 11.2 16.6L8.8 20.1C7.7 21.1 6.3 20.4 6.1 19.0L4.5 5.4C4.3 4.3 4.7 3.7 5.4 3.6Z" fill="#0B0B0D" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+
+              <div class="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                <span class="rounded-md bg-figamber text-ink font-bold px-2 py-0.5">Fluid Cursor</span>
+                <span class="text-zinc-500">above</span>
+                <span class="rounded-md bg-white/15 text-white px-2 py-0.5">Alt+Tab</span>
+                <span class="text-zinc-500">above</span>
+                <span class="rounded-md bg-white/10 text-zinc-400 px-2 py-0.5">Taskbar</span>
+                <span class="text-zinc-500">above</span>
+                <span class="rounded-md bg-white/5 text-zinc-500 px-2 py-0.5">Apps</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Crash Safety Net + Live Heartbeat -->
+          <div class="bento-item md:col-span-5 rounded-3xl bg-ink text-white border-2 border-ink shadow-stamp p-6 sm:p-7 flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-figmint text-ink px-3 py-1 text-xs font-bold">
+                  Safety Net
+                </span>
+                <span id="watchdog-ms" class="text-xs font-bold text-figmint">Watching · Safe</span>
+              </div>
+              <h3 class="font-display font-bold text-2xl sm:text-3xl tracking-tight leading-tight">
+                Your mouse can't get stuck.
+              </h3>
+              <p class="mt-1.5 text-zinc-400 text-sm">
+                If anything ever closes or crashes, your normal Windows mouse pops right back instantly.
+              </p>
+            </div>
+
+            <div class="rounded-2xl bg-white/5 border border-white/15 overflow-hidden">
+              <div class="relative h-[58px] w-full">
+                <canvas id="watchdog-ekg-canvas" class="absolute inset-0 block w-full h-full"></canvas>
+              </div>
+              <div id="crash-log" class="px-3.5 py-2 border-t border-white/10 text-xs text-zinc-300 truncate">
+                <span class="text-figmint font-bold">●</span> Everything running smoothly
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <button
+                id="panic-key-row"
+                type="button"
+                data-cursor="pointer"
+                class="flex items-center gap-1 shrink-0"
+                title="Emergency reset shortcut: Ctrl + Alt + Q"
+              >
+                <span class="keycap" data-key="Control">Ctrl</span>
+                <span class="keycap" data-key="Alt">Alt</span>
+                <span class="keycap" data-key="q">Q</span>
+              </button>
+              <button
+                id="sim-crash-btn"
+                type="button"
+                data-cursor="pointer"
+                class="flex-1 rounded-xl bg-figcoral hover:bg-rose-500 text-white font-bold text-xs py-2.5 border border-white/20 transition active:scale-95"
+              >
+                Test instant recovery
+              </button>
+            </div>
+          </div>
+
+          <!-- Card 3: Smart Auto-Pause -->
+          <div class="bento-item md:col-span-4 rounded-3xl bg-figcoral text-white border-2 border-ink shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="rounded-full bg-ink text-white px-3 py-1 text-xs font-bold">
+                  Smart Pause
+                </span>
+                <span id="yield-status-pill" class="rounded-full bg-figmint text-ink border border-ink px-2.5 py-0.5 text-[11px] font-bold">
+                  Active
+                </span>
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl tracking-tight">
+                No double cursors.
+              </h3>
+              <p class="mt-1 text-white/90 text-xs sm:text-sm font-medium">
+                Hover an app below to see it step aside automatically.
+              </p>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5">
+              <button type="button" data-yield="fluid" data-cursor="arrow" class="yield-zone-btn rounded-xl bg-ink text-white border-2 border-ink py-2.5 px-1 text-[11px] font-bold transition">
+                Desktop
+              </button>
+              <button type="button" data-yield="custom" data-cursor="grab" class="yield-zone-btn rounded-xl bg-white text-ink border-2 border-ink py-2.5 px-1 text-[11px] font-bold transition hover:bg-figamber">
+                Design
+              </button>
+              <button type="button" data-yield="game" data-cursor="crosshair" class="yield-zone-btn rounded-xl bg-white text-ink border-2 border-ink py-2.5 px-1 text-[11px] font-bold transition hover:bg-figamber">
+                Games
+              </button>
+            </div>
+
+            <div id="yield-preview-label" class="rounded-xl bg-black/20 px-3 py-2 text-xs font-medium flex items-center justify-between">
+              <span>Normal browsing</span>
+              <span class="text-figamber font-bold">Fluid ON</span>
+            </div>
+          </div>
+
+          <!-- Card 4: Multi-Screen Scaling -->
+          <div class="bento-item md:col-span-4 rounded-3xl bg-figblue text-white border-2 border-ink shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="rounded-full bg-ink text-white px-3 py-1 text-xs font-bold">
+                  Multi-Monitor
+                </span>
+                <span id="dpi-hz-pill" class="rounded-full bg-white text-ink border border-ink px-2.5 py-0.5 text-[11px] font-bold">
+                  144 Hz
+                </span>
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl tracking-tight">
+                Same size, every screen.
+              </h3>
+              <p class="mt-1 text-white/90 text-xs sm:text-sm font-medium">
+                Drag between screens to see how it stays comfortable on 4K.
+              </p>
+            </div>
+
+            <div class="rounded-2xl bg-ink/25 border border-white/25 p-3 flex items-center justify-around">
+              <div class="text-center">
+                <div class="h-10 flex items-center justify-center">
+                  <svg id="dpi-fluid-dart" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" class="transition-transform duration-150" aria-hidden="true">
+                    <path d="M5.4 3.6C6.5 3.4 7.5 3.9 8.4 4.5L18.6 11.3C19.8 12.2 19.6 14.0 18.1 14.4L13.1 15.0C12.3 15.2 11.7 15.8 11.2 16.6L8.8 20.1C7.7 21.1 6.3 20.4 6.1 19.0L4.5 5.4C4.3 4.3 4.7 3.7 5.4 3.6Z" fill="#0B0B0D" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </div>
+                <div class="text-[11px] font-bold text-figmint">Fluid · Perfect</div>
+              </div>
+              <div class="w-px h-10 bg-white/25"></div>
+              <div class="text-center">
+                <div class="h-10 flex items-center justify-center">
+                  <svg id="dpi-raw-dart" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" class="transition-transform duration-150" style="transform: scale(0.75);" aria-hidden="true">
+                    <path d="M5 3L19 12L11.5 13.5L8.2 21L5 3Z" fill="#FFFFFF" stroke="#0B0B0D" stroke-width="1.8" stroke-linejoin="miter" />
+                  </svg>
+                </div>
+                <div id="dpi-raw-mm" class="text-[11px] font-semibold text-white/85">Others · Small</div>
+              </div>
+            </div>
+
+            <div>
+              <input id="dpi-slider" type="range" min="96" max="192" step="48" value="144" class="dpi-range" data-cursor="resize_h" />
+              <div class="flex justify-between mt-1.5 text-[11px] font-bold text-white/95">
+                <span>1080p</span>
+                <span>1440p</span>
+                <span>4K Screen</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 5: Playable Recording Pad -->
+          <div class="bento-item md:col-span-4 rounded-3xl bg-figamber text-ink border-2 border-ink shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="rounded-full bg-ink text-white px-3 py-1 text-xs font-bold">
+                  Video Mode
+                </span>
+                <button
+                  id="demo-pad-halo-btn"
+                  type="button"
+                  data-cursor="pointer"
+                  class="rounded-full bg-white border-2 border-ink px-2.5 py-0.5 text-[11px] font-bold shadow-[0_2px_0_0_#0B0B0D]"
+                >
+                  Glow ON
+                </button>
+              </div>
+              <h3 class="font-display font-bold text-xl sm:text-2xl tracking-tight">
+                Tap left or right click.
+              </h3>
+              <p class="mt-1 text-ink/80 text-xs sm:text-sm font-medium">
+                Off by default — turn it on when recording tutorials or Looms.
+              </p>
+            </div>
+
+            <div class="relative h-[108px] w-full rounded-2xl bg-ink border-2 border-ink overflow-hidden select-none">
+              <canvas id="demo-pad-canvas" class="absolute inset-0 block w-full h-full"></canvas>
+              <div class="pointer-events-none absolute bottom-2 inset-x-0 flex justify-center gap-2 text-[10px] font-bold">
+                <span class="bg-white/95 text-ink px-2.5 py-0.5 rounded-full">Left = White</span>
+                <span class="bg-figblue text-white px-2.5 py-0.5 rounded-full">Right = Blue</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 6: Quiet System Tray + Instant Presets -->
+          <div class="bento-item md:col-span-12 rounded-3xl bg-figmint text-ink border-2 border-ink shadow-stamp p-6 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            <div class="lg:col-span-5 space-y-4">
+              <div>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-ink text-white px-3 py-1 text-xs font-bold mb-3">
+                  Runs in Background
+                </span>
+                <h3 class="font-display font-bold text-2xl sm:text-3xl tracking-tight">
+                  Tucked neatly in your taskbar.
+                </h3>
+                <p class="mt-1.5 text-ink/80 text-sm font-medium">
+                  Right-click the icon near your clock to switch themes, pause, or turn on auto-start when Windows boots.
+                </p>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <!-- Interactive Mini Tray Menu -->
+              <div class="rounded-2xl bg-[#181920] text-white border-2 border-ink p-3.5 text-xs font-semibold space-y-1 shadow-stampsm">
+                <div class="flex items-center justify-between px-2 py-1 text-[11px] text-zinc-400 border-b border-white/10 mb-1">
+                  <span>Taskbar Menu</span>
+                  <span id="tray-sim-state" class="text-figmint font-bold">Active</span>
+                </div>
+                <button id="tray-sim-pause" type="button" data-cursor="pointer" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 flex justify-between items-center transition">
+                  <span>Pause Fluid Cursor</span>
+                  <span class="text-[11px] text-zinc-400">Click</span>
+                </button>
+                <button id="tray-sim-theme" type="button" data-cursor="pointer" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 flex justify-between items-center transition">
+                  <span>Switch Color</span>
+                  <span id="tray-sim-theme-val" class="text-[11px] font-bold text-figamber capitalize">dark</span>
+                </button>
+                <button id="tray-sim-startup" type="button" data-cursor="pointer" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 flex justify-between items-center transition">
+                  <span>Start with Windows</span>
+                  <span id="tray-sim-startup-val" class="text-[11px] font-bold text-figmint">ON</span>
+                </button>
+              </div>
+
+              <!-- Quick Action Preview -->
+              <div class="rounded-2xl bg-white border-2 border-ink p-4 space-y-3 shadow-stampsm">
+                <div class="text-xs font-extrabold text-ink">Try a 1-click switch</div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" data-cli-cmd="liquid" data-cursor="pointer" class="cli-chip rounded-full bg-bone border-2 border-ink px-3 py-1 text-xs font-bold hover:bg-figamber transition">Extra Liquid</button>
+                  <button type="button" data-cli-cmd="frost" data-cursor="pointer" class="cli-chip rounded-full bg-bone border-2 border-ink px-3 py-1 text-xs font-bold hover:bg-figamber transition">Frost Look</button>
+                  <button type="button" data-cli-cmd="snappy" data-cursor="pointer" class="cli-chip rounded-full bg-bone border-2 border-ink px-3 py-1 text-xs font-bold hover:bg-figamber transition">Snappy Default</button>
+                  <button type="button" data-cli-cmd="startup" data-cursor="pointer" class="cli-chip rounded-full bg-bone border-2 border-ink px-3 py-1 text-xs font-bold hover:bg-figamber transition">Auto-Start</button>
+                </div>
+                <div id="cli-output" class="rounded-xl bg-ink text-zinc-100 p-3 text-xs leading-relaxed">
+                  <span class="text-figmint font-bold">✓</span> All changes save automatically — no setup lost on restart.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 3-STEP QUICK INSTALL                                                  -->
+    <!-- ===================================================================== -->
+    <section id="setup" class="py-20 sm:py-24 px-4 sm:px-6 bg-paper border-t-2 border-ink">
+      <div class="mx-auto max-w-6xl">
+        <div class="reveal-head text-center max-w-2xl mx-auto mb-12">
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-figamber text-ink border-2 border-ink px-3.5 py-1 text-xs font-bold mb-3">
+            Takes 30 seconds
+          </span>
+          <h2 class="font-display font-extrabold text-3xl sm:text-5xl leading-[1.08] tracking-[-0.022em]">
+            Up and running in 3 steps.
+          </h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div class="step-card rounded-3xl border-2 border-ink bg-white shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <span class="w-10 h-10 rounded-2xl bg-figblue text-white border-2 border-ink font-display font-extrabold text-lg flex items-center justify-center mb-4">1</span>
+              <h3 class="font-display font-bold text-xl">Download v1.0.0</h3>
+              <p class="mt-1.5 text-sm text-zinc-600">
+                Grab the lightweight Windows zip (~22 MB) and your tuned settings file.
+              </p>
+            </div>
+            <button type="button" data-open-download data-cursor="pointer" class="w-full rounded-xl bg-bone hover:bg-figamber border-2 border-ink py-2.5 text-xs font-bold transition">
+              Download Fluid Cursor
+            </button>
+          </div>
+
+          <div class="step-card rounded-3xl border-2 border-ink bg-white shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <span class="w-10 h-10 rounded-2xl bg-figviolet text-white border-2 border-ink font-display font-extrabold text-lg flex items-center justify-center mb-4">2</span>
+              <h3 class="font-display font-bold text-xl">Unzip &amp; double-click</h3>
+              <p class="mt-1.5 text-sm text-zinc-600">
+                Extract the folder and run <strong>FluidCursor.exe</strong>. No installers or runtimes needed.
+              </p>
+            </div>
+            <div class="rounded-xl bg-ink text-white px-3.5 py-2 font-mono text-[11px] text-center">
+              FluidCursor-v1.0.0\FluidCursor.exe
+            </div>
+          </div>
+
+          <div class="step-card rounded-3xl border-2 border-ink bg-white shadow-stamp p-6 flex flex-col justify-between gap-4">
+            <div>
+              <span class="w-10 h-10 rounded-2xl bg-figmint text-ink border-2 border-ink font-display font-extrabold text-lg flex items-center justify-center mb-4">3</span>
+              <h3 class="font-display font-bold text-xl">Set it &amp; forget it</h3>
+              <p class="mt-1.5 text-sm text-zinc-600">
+                Flip on <strong>Start with Windows</strong> in the taskbar tray. Press <strong>Ctrl+Alt+Q</strong> anytime to reset.
+              </p>
+            </div>
+            <div class="rounded-xl bg-figmint/20 border-2 border-ink px-3.5 py-2 text-xs font-bold text-ink text-center">
+              Starts silently on every reboot
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- HOLOGRAPHIC FERROFLUID DOWNLOAD CTA                                   -->
+    <!-- ===================================================================== -->
+    <section id="download" class="py-12 sm:py-16 px-4 sm:px-6 bg-paper">
+      <div class="mx-auto max-w-6xl">
+        <div
+          id="cta-shader-box"
+          class="relative rounded-[2rem] border-2 border-ink bg-ink text-white shadow-stamplg overflow-hidden px-6 py-16 sm:py-24 text-center"
+        >
+          <canvas
+            id="cta-shader-canvas"
+            class="pointer-events-none absolute inset-0 w-full h-full block"
+            aria-hidden="true"
+          ></canvas>
+
+          <div class="relative z-10 max-w-2xl mx-auto">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 px-4 py-1.5 text-xs font-bold mb-6">
+              Click anywhere on the chrome
+            </span>
+            <h2 class="font-display font-extrabold text-4xl sm:text-6xl leading-[1.05] tracking-[-0.025em]">
+              Upgrade the thing you stare at all day.
+            </h2>
+            <p class="mt-4 text-zinc-200 text-base sm:text-lg max-w-lg mx-auto">
+              Free for Windows 10 &amp; 11. Takes seconds to try, and one tap to turn off whenever you want.
+            </p>
+            <div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+              <button
+                type="button"
+                data-open-download
+                data-cursor="pointer"
+                class="press-btn inline-flex items-center gap-2.5 rounded-2xl bg-figmint text-ink border-2 border-ink shadow-stamp px-8 py-4 text-base font-extrabold"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                <span>Download Fluid Cursor</span>
+              </button>
+              <a
+                href="#playground"
+                data-cursor="pointer"
+                class="inline-flex items-center gap-2 rounded-2xl bg-white/15 hover:bg-white/25 backdrop-blur-md text-white border border-white/30 px-6 py-4 text-base font-bold transition"
+              >
+                <span>Back to Playground</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CLEAN FAQ ACCORDION                                                   -->
+    <!-- ===================================================================== -->
+    <section id="faq" class="py-20 px-4 sm:px-6 bg-bone border-t-2 border-ink">
+      <div class="mx-auto max-w-3xl">
+        <div class="reveal-head text-center mb-10">
+          <h2 class="font-display font-extrabold text-3xl sm:text-4xl tracking-[-0.022em]">
+            Quick answers
+          </h2>
+        </div>
+
+        <div class="space-y-3">
+          <div class="faq-item rounded-2xl border-2 border-ink bg-white shadow-stampsm overflow-hidden" data-open="true">
+            <button type="button" class="faq-trigger w-full flex items-center justify-between gap-4 px-5 py-4 text-left font-display font-bold text-base" aria-expanded="true" data-cursor="pointer">
+              <span>What if the app crashes? Will my mouse disappear?</span>
+              <span class="faq-chevron w-7 h-7 rounded-full bg-bone border border-ink/15">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div class="faq-body">
+              <div class="faq-inner">
+                <p class="px-5 pb-4 text-sm text-zinc-600 leading-relaxed">
+                  Nope. A tiny safety helper runs separately in the background — even if you force-close the app, your normal Windows mouse comes right back in under a tenth of a second. You can also press <strong>Ctrl + Alt + Q</strong> anytime for an instant reset.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item rounded-2xl border-2 border-ink bg-white shadow-stampsm overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full flex items-center justify-between gap-4 px-5 py-4 text-left font-display font-bold text-base" aria-expanded="false" data-cursor="pointer">
+              <span>Does it mess up games or design apps like Figma?</span>
+              <span class="faq-chevron w-7 h-7 rounded-full bg-bone border border-ink/15">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div class="faq-body">
+              <div class="faq-inner">
+                <p class="px-5 pb-4 text-sm text-zinc-600 leading-relaxed">
+                  Never. Whenever a game hides your mouse or an app uses its own custom brush/tool icon, Fluid Cursor steps aside automatically. You can also add any app or website to your personal pause list.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item rounded-2xl border-2 border-ink bg-white shadow-stampsm overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full flex items-center justify-between gap-4 px-5 py-4 text-left font-display font-bold text-base" aria-expanded="false" data-cursor="pointer">
+              <span>Does it add any mouse lag or slow down my PC?</span>
+              <span class="faq-chevron w-7 h-7 rounded-full bg-bone border border-ink/15">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div class="faq-body">
+              <div class="faq-inner">
+                <p class="px-5 pb-4 text-sm text-zinc-600 leading-relaxed">
+                  Zero lag. The tip stays locked right onto your real Windows pointer, clicks pass straight through, and when your mouse isn't moving it uses virtually 0% CPU.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item rounded-2xl border-2 border-ink bg-white shadow-stampsm overflow-hidden" data-open="false">
+            <button type="button" class="faq-trigger w-full flex items-center justify-between gap-4 px-5 py-4 text-left font-display font-bold text-base" aria-expanded="false" data-cursor="pointer">
+              <span>Will it remember my settings after I restart Windows?</span>
+              <span class="faq-chevron w-7 h-7 rounded-full bg-bone border border-ink/15">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div class="faq-body">
+              <div class="faq-inner">
+                <p class="px-5 pb-4 text-sm text-zinc-600 leading-relaxed">
+                  Yes — every slider, color theme, and toggle saves automatically the moment you change it. Turn on <strong>Start with Windows</strong> from the taskbar tray and it'll be ready every time you log in.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- FOOTER                                                                -->
+  <!-- ===================================================================== -->
+  <footer class="bg-paper border-t-2 border-ink py-10 px-4 sm:px-6">
+    <div class="mx-auto max-w-6xl flex flex-col sm:flex-row items-center justify-between gap-6">
+      <div class="flex items-center gap-3">
+        <span class="w-10 h-10 rounded-2xl bg-ink flex items-center justify-center">
+          <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5.4 3.6C6.5 3.4 7.5 3.9 8.4 4.5L18.6 11.3C19.8 12.2 19.6 14.0 18.1 14.4L13.1 15.0C12.3 15.2 11.7 15.8 11.2 16.6L8.8 20.1C7.7 21.1 6.3 20.4 6.1 19.0L4.5 5.4C4.3 4.3 4.7 3.7 5.4 3.6Z" fill="#0B0B0D" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <div>
+          <div class="font-display font-bold text-2xl tracking-tight leading-none">fluid<span class="text-figblue">.</span></div>
+          <p class="text-xs text-zinc-500 mt-1">Less stiff. Way smoother. Windows 10 &amp; 11.</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-4 text-sm font-semibold text-zinc-600">
+        <a href="#compare" data-cursor="pointer" class="hover:text-ink transition">Compare</a>
+        <a href="#playground" data-cursor="pointer" class="hover:text-ink transition">Playground</a>
+        <a href="#states" data-cursor="pointer" class="hover:text-ink transition">Shapes</a>
+        <a href="#tech" data-cursor="pointer" class="hover:text-ink transition">Features</a>
+        <a href="#faq" data-cursor="pointer" class="hover:text-ink transition">FAQ</a>
+        <button type="button" data-open-download data-cursor="pointer" class="text-figblue hover:text-ink font-bold transition">Download</button>
+      </div>
+
+      <div class="text-xs font-semibold text-zinc-500">
+        Instant reset: <span class="font-mono text-ink font-bold">Ctrl+Alt+Q</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- DOWNLOAD MODAL                                                        -->
+  <!-- ===================================================================== -->
+  <div
+    id="download-modal"
+    class="fixed inset-0 z-[100] hidden items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="dl-modal-title"
+  >
+    <div class="modal-card w-full max-w-lg rounded-3xl border-2 border-ink bg-white shadow-[0_14px_0_0_#0B0B0D] overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 bg-bone border-b-2 border-ink">
+        <div class="flex items-center gap-2.5">
+          <span class="w-9 h-9 rounded-xl bg-figmint text-ink border-2 border-ink flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          </span>
+          <div>
+            <h3 id="dl-modal-title" class="font-display font-bold text-lg leading-none">Get Fluid Cursor</h3>
+            <p class="text-[11px] text-zinc-500 mt-0.5">Windows 10 &amp; 11 • v1.0.0 • Free</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="close-download-modal"
+          data-cursor="pointer"
+          class="w-9 h-9 rounded-full hover:bg-black/10 flex items-center justify-center transition"
+          aria-label="Close download dialog"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4">
+        <div class="rounded-2xl border-2 border-ink bg-figblue/15 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
+              <span>Fluid Cursor v1.0.0</span>
+              <span class="text-[10px] bg-figblue text-white border border-ink px-2 py-0.5 rounded-full font-bold">WIN 64-BIT</span>
+            </div>
+            <p class="text-xs text-zinc-700 mt-0.5">Fast, low-RAM portable zip (~22 MB). Unzip &amp; double-click FluidCursor.exe.</p>
+          </div>
+          <a
+            id="modal-dl-exe"
+            href="downloads/FluidCursor-v1.0.0-win64.zip"
+            download="FluidCursor-v1.0.0-win64.zip"
+            data-cursor="pointer"
+            class="shrink-0 rounded-xl bg-figblue text-white border-2 border-ink text-xs font-bold px-4 py-2.5 hover:bg-sky-500 transition active:scale-95"
+          >
+            Download v1.0.0
+          </a>
+        </div>
+
+        <div class="rounded-2xl border-2 border-ink bg-figmint/20 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
+              <span>Your Tuned Settings</span>
+              <span class="text-[10px] bg-figmint text-ink border border-ink px-2 py-0.5 rounded-full font-bold">OPTIONAL</span>
+            </div>
+            <p class="text-xs text-zinc-700 mt-0.5">Drop config.json next to FluidCursor.exe to keep your playground tweaks.</p>
+          </div>
+          <button
+            type="button"
+            id="modal-dl-config"
+            data-cursor="pointer"
+            class="shrink-0 rounded-xl bg-ink text-white text-xs font-bold px-4 py-2.5 hover:bg-zinc-800 transition active:scale-95"
+          >
+            Save config.json
+          </button>
+        </div>
+
+        <div class="rounded-2xl bg-ink text-white p-4 font-mono text-xs space-y-2">
+          <div class="flex items-center justify-between text-[11px] font-sans text-zinc-400">
+            <span>Emergency reset shortcut anytime:</span>
+            <button id="modal-copy-cmd" type="button" data-cursor="pointer" class="text-figmint hover:text-white font-bold">Copy</button>
+          </div>
+          <div class="text-zinc-100 select-all">Ctrl+Alt+Q</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <script defer src="js/state.js"></script>
+  <script defer src="js/shaders.js"></script>
+  <script defer src="js/cursor-engine.js"></script>
+  <script defer src="js/playground.js"></script>
+  <script defer src="js/bento.js"></script>
+  <script defer src="js/main.js"></script>
+</body>
+</html>
