@@ -252,6 +252,7 @@ coll = COLLECT(
 """
     )
 
+    web_ui_dir = str(root / "fluid_cursor" / "web_ui")
     spec_text = f"""# -*- mode: python ; coding: utf-8 -*-
 APP_NAME = {dist_name!r}
 ROOT_DIR = {str(root)!r}
@@ -260,12 +261,13 @@ ICON_PATH = {str(ico_path)!r}
 VERSION_PATH = {str(ver_path)!r}
 DROP_PREFIXES = {drop_prefixes!r}
 DROP_DLLS = {sorted(drop_dlls)!r}
+WEB_UI_DATAS = [({web_ui_dir!r}, "fluid_cursor/web_ui")]
 
 a = Analysis(
     [ENTRY_SCRIPT],
     pathex=[ROOT_DIR],
     binaries=[],
-    datas=[],
+    datas=WEB_UI_DATAS,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={{}},

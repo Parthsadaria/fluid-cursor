@@ -84,10 +84,15 @@ class CursorConfig:
     morph_speed: float = 1.0           # 0.3 .. 2.5
     threshold_speed: float = 220.0     # 50 .. 700 px/s
     cursor_scale: float = 1.08         # 0.7 .. 2.0
+    cursor_opacity: float = 1.0        # 0.25 .. 1.0
     blur_strength: float = 1.0         # 0.0 .. 2.0
-    theme: str = "dark"
+    theme: str = "dark"                # preset name in THEMES or "custom"
+    custom_fill_rgba: list[int] = field(default_factory=lambda: [16, 18, 24, 255])
+    custom_outline_rgba: list[int] = field(default_factory=lambda: [255, 255, 255, 255])
+    custom_shadow_rgba: list[int] = field(default_factory=lambda: [0, 0, 0, 56])
+    custom_ripple_rgba: list[int] = field(default_factory=lambda: [56, 148, 255, 180])
     auto_state: bool = True            # Detect OS cursor (pointer, text, resize, grab...)
-    auto_hide: bool = True             # Hide when Windows/fullscreen video hides cursor
+    auto_hide: bool = False            # Hide when Windows/fullscreen video hides cursor
     smart_custom_cursor: bool = True   # Auto-yield when website/app sets a custom HCURSOR
     click_squish: bool = True          # Elastic squeeze on left-click
     click_ripple: bool = False         # Subtle expanding ring on left-click
@@ -103,7 +108,7 @@ class CursorConfig:
     halo_color_rgba: list[int] = field(default_factory=lambda: [255, 224, 102, 255])
 
     # Feature C: Browser grab / grabbing signature learning
-    learn_browser_grab: bool = True
+    learn_browser_grab: bool = False
     learned_grab_hashes: list[str] = field(default_factory=list)
     learned_grabbing_hashes: list[str] = field(default_factory=list)
 
@@ -111,14 +116,22 @@ class CursorConfig:
     dpi_scaling: bool = True
     dpi_mode: str = "effective"        # "effective" or "raw"
 
+    # Updates
+    check_updates: bool = True
+
     def clamp(self) -> None:
         self.stretchiness = max(0.2, min(2.5, float(self.stretchiness)))
         self.morph_speed = max(0.3, min(2.5, float(self.morph_speed)))
         self.threshold_speed = max(50.0, min(700.0, float(self.threshold_speed)))
         self.cursor_scale = max(0.7, min(2.0, float(self.cursor_scale)))
+        self.cursor_opacity = max(0.25, min(1.0, float(self.cursor_opacity)))
         self.blur_strength = max(0.0, min(2.0, float(self.blur_strength)))
-        if self.theme not in THEMES:
+        if self.theme not in THEMES and self.theme != "custom":
             self.theme = "dark"
+        self.custom_fill_rgba = _clamp_rgba(self.custom_fill_rgba, [16, 18, 24, 255])
+        self.custom_outline_rgba = _clamp_rgba(self.custom_outline_rgba, [255, 255, 255, 255])
+        self.custom_shadow_rgba = _clamp_rgba(self.custom_shadow_rgba, [0, 0, 0, 56])
+        self.custom_ripple_rgba = _clamp_rgba(self.custom_ripple_rgba, [56, 148, 255, 180])
         self.auto_state = bool(self.auto_state)
         self.auto_hide = bool(self.auto_hide)
         self.smart_custom_cursor = bool(self.smart_custom_cursor)
@@ -140,6 +153,18 @@ class CursorConfig:
         self.dpi_scaling = bool(self.dpi_scaling)
         if self.dpi_mode not in ("effective", "raw"):
             self.dpi_mode = "effective"
+
+        self.check_updates = bool(self.check_updates)
+
+    def active_palette(self) -> dict[str, tuple[int, int, int, int]]:
+        if self.theme == "custom":
+            return {
+                "fill": tuple(self.custom_fill_rgba),        # type: ignore[return-value]
+                "outline": tuple(self.custom_outline_rgba),  # type: ignore[return-value]
+                "shadow": tuple(self.custom_shadow_rgba),    # type: ignore[return-value]
+                "ripple": tuple(self.custom_ripple_rgba),    # type: ignore[return-value]
+            }
+        return THEMES.get(self.theme, THEMES["dark"])
 
     def save(self, path: Path = CONFIG_PATH) -> bool:
         """Atomically writes config.json so crashes never corrupt saved settings."""

@@ -137,7 +137,13 @@ class FluidPhysicsEngine:
 
         if self.cfg.presentation_mode or self.cfg.click_ripple:
             if left_down and not self._was_pressed:
-                self._spawn_ripple(self.cfg.left_ripple_rgba, "left")
+                if self.cfg.presentation_mode:
+                    left_col = self.cfg.left_ripple_rgba
+                elif self.cfg.theme == "custom":
+                    left_col = self.cfg.custom_ripple_rgba
+                else:
+                    left_col = list(self.cfg.active_palette()["ripple"])
+                self._spawn_ripple(left_col, "left")
             if right_down and not self._was_right_pressed:
                 self._spawn_ripple(self.cfg.right_ripple_rgba, "right")
         self._was_pressed = left_down

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Parthsadaria/fluid-cursor/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v1.0.0-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.0" />
+    <img src="https://img.shields.io/badge/Download-v1.0.1-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.1" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%26%2011%20(64--bit)-111318?style=for-the-badge" alt="Windows 10 & 11" />
   <img src="https://img.shields.io/badge/License-MIT-00C97E?style=for-the-badge" alt="MIT License" />
@@ -47,7 +47,7 @@ It's one single shape that bends and melts as you speed up — never a choppy im
   <img src="docs/assets/morph-strip.png" alt="Fluid Cursor morphing smoothly from arrow to liquid drop" width="100%" />
 </p>
 
-### 4 themes that work on dark and light screens
+### 4 built-in themes + Custom color studio
 
 <p align="center">
   <img src="docs/assets/themes.png" alt="Dark, Light, Frost, and Accent cursor themes" width="100%" />
@@ -60,8 +60,8 @@ Links, dragging hands, typing bars, resize arrows, loading spinner, and working 
   <img src="docs/assets/shapes.png" alt="All 13 Fluid Cursor shapes" width="100%" />
 </p>
 
-### Settings window (opens only when you want it)
-Right-click the tray icon and hit **Open Settings…**. It uses real Windows frosted glass blur, plain English controls, and drops its memory right back down when you close it.
+### Settings studio (opens only when you want it)
+Right-click the tray icon and hit **Open Settings…**. It opens a clean 2-column dark studio with a real interactive liquid sandbox, custom color picker, and update checker — and drops back to **0 extra RAM** when you close it.
 
 <p align="center">
   <img src="docs/assets/settings-preview.png" alt="Fluid Cursor Settings Window preview" width="100%" />
@@ -71,7 +71,7 @@ Right-click the tray icon and hit **Open Settings…**. It uses real Windows fro
 
 ## Download & Setup
 
-1. Grab **`FluidCursor-v1.0.0-win64.zip`** (~22 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
+1. Grab **`FluidCursor-v1.0.1-win64.zip`** (~22 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
 2. **Unzip** it anywhere you like (e.g. `Documents\FluidCursor`).
 3. Double-click **`FluidCursor.exe`**.
 
@@ -92,8 +92,9 @@ That's it. You'll see a small dart icon in your Windows system tray.
 
 ## What's inside
 
-- **4 Themes:** `Dark`, `Light`, `Frost`, and `Accent` — previewed live over dark and light backgrounds
-- **Motion Controls:** Quick feel presets (**Snappy**, **Liquid**, **Subtle**) plus sliders for stretch, return speed, melt sensitivity, size, and speed blur
+- **4 Built-in Themes + Custom Color Studio:** `Dark`, `Light`, `Frost`, `Accent`, or pick custom Fill, Outline, Shadow, and Ring colors with opacity & hex
+- **Motion Controls:** Quick feel presets (**Snappy**, **Liquid**, **Subtle**) plus sliders for stretch, return speed, melt threshold, size, opacity, and motion blur
+- **In-App Update Check:** Gentle check against GitHub Releases (never downloads silently)
 - **Spotlight Mode (for screen recordings & demos):** Soft warm glow around your cursor + white left-click ring and blue right-click ring
 - **Respects Games & Custom Apps:** Automatically steps aside when a game hides the mouse or an app shows its own custom tool icon
 - **Browser Hand Detection:** Can learn Chrome/Edge's dragging hand on sites like Google Maps or Figma so it keeps morphing smoothly instead of switching back
@@ -131,9 +132,8 @@ Here's what's planned for future updates — see the full **[Roadmap](docs/roadm
 
 | Status | Feature |
 | --- | --- |
-| 🔜 Next | **Custom color themes** — pick your own fill, outline, and glow colors |
-| 🔜 Next | **In-app update check** — gentle notice when a new version drops |
 | 🔜 Next | **Per-app presets** — e.g. Spotlight on OBS, Subtle on VS Code |
+| 🔜 Next | **Quick global hotkeys** — pause or toggle Spotlight without opening the tray |
 | 💡 Exploring | **Click sound packs** — optional tiny mechanical / soft pop sounds |
 | 💡 Exploring | **Extra cursor styles** — pill dot, minimal ring, retro chunky dart |
 | 💡 Exploring | **Portable `.exe` & installer option** — one-click setup with shortcuts |

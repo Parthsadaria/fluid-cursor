@@ -102,10 +102,14 @@ class FluidCursorTray(QSystemTrayIcon):
         self._theme_menu = m.addMenu("Theme")
         self._theme_group = QActionGroup(self._theme_menu)
         self._theme_group.setExclusive(True)
-        for name in THEMES:
-            act = self._add_action(self._theme_menu, name.capitalize(), checkable=True)
+        for name in [*THEMES, "custom"]:
+            label = "Custom Colors…" if name == "custom" else name.capitalize()
+            act = self._add_action(self._theme_menu, label, checkable=True)
             self._theme_group.addAction(act)
-            act.triggered.connect(lambda _chk, n=name: self.overlay.set_theme(n))
+            if name == "custom":
+                act.triggered.connect(lambda _chk: (self.overlay.seed_custom_from_current(), self.overlay.open_settings_tab(0)))
+            else:
+                act.triggered.connect(lambda _chk, n=name: self.overlay.set_theme(n))
             self._theme_actions[name] = act
 
         self._state_menu = m.addMenu("Cursor State")
@@ -177,6 +181,9 @@ class FluidCursorTray(QSystemTrayIcon):
 
         m.addSeparator()
 
+        self._update_act = self._add_action(m, "Check for Updates…")
+        self._update_act.triggered.connect(self._on_check_updates)
+
         reset_act = self._add_action(m, "Reset Defaults")
         reset_act.triggered.connect(self.overlay.reset_config)
 
@@ -234,6 +241,12 @@ class FluidCursorTray(QSystemTrayIcon):
         self._startup_act.setChecked(startup_on)
         self._startup_act.blockSignals(False)
 
+        upd = self.overlay.get_update_info()
+        if upd is not None and upd.has_update:
+            self._update_act.setText(f"Update Ready: v{upd.latest_version}…")
+        else:
+            self._update_act.setText("Check for Updates…")
+
         self.refresh_icon()
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
@@ -259,6 +272,10 @@ class FluidCursorTray(QSystemTrayIcon):
         self.showMessage(
             "Fluid Cursor Startup", msg, QSystemTrayIcon.MessageIcon.Information, 3200
         )
+
+    def _on_check_updates(self) -> None:
+        self.overlay.open_settings_tab(4)
+        self.overlay.check_for_updates(manual=True)
 
     def _on_quit(self) -> None:
         self.hide()

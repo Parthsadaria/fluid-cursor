@@ -1,5 +1,6 @@
 import gc
 import math
+import os
 import queue
 import traceback
 
@@ -48,6 +49,7 @@ class FluidCursorOverlay(QWidget):
         self._reply_queue = reply_queue
         self._tray = None
         self._settings_win = None
+        self._web_settings = None
 
         self._paused = False
         self._os_visible = True
@@ -69,6 +71,9 @@ class FluidCursorOverlay(QWidget):
         self._timer_interval_ms = 8
         self._idle_ticks = 0
         self._in_idle_throttle = False
+        self._update_info = None
+        self._update_checking = False
+        self._notified_update_ver = ""
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -228,7 +233,7 @@ class FluidCursorOverlay(QWidget):
 
     def _apply_theme_and_scale(self) -> None:
         s = self._effective_scale()
-        palette = THEMES.get(self.cfg.theme, THEMES["dark"])
+        palette = self.cfg.active_palette()
 
         self._fill_color = QColor(*palette["fill"])
         self._base_outline_rgba = palette["outline"]
@@ -299,25 +304,86 @@ class FluidCursorOverlay(QWidget):
     # -----------------------------------------------------------------------
     # Shared Actions (auto-saved immediately for Settings Window, Tray & CLI)
     # -----------------------------------------------------------------------
-    def open_settings(self) -> None:
-        if self._settings_win is not None:
-            self._settings_win.show()
-            self._settings_win.raise_()
-            self._settings_win.activateWindow()
-            return
-        from .settings_window import SettingsWindow
+    def open_settings(self, tab: str | None = None) -> None:
+        from .settings_web import WebSettingsServer
 
-        win = SettingsWindow(self)
-        self._settings_win = win
-        win.show()
-        win.raise_()
-        win.activateWindow()
+        if self._web_settings is None:
+            self._web_settings = WebSettingsServer(self)
+        self._web_settings.open(tab=tab)
 
     def _on_settings_closed(self) -> None:
         self._settings_win = None
+        self._web_settings = None
         if self._save_timer.isActive():
             self._autosave()
         QTimer.singleShot(250, self._gc_and_trim)
+
+    def _handle_web_rpc(self, op: str, payload: dict) -> dict:
+        if op == "set":
+            key = str(payload.get("key") or "")
+            val = payload.get("value")
+            save = bool(payload.get("save", False))
+            if key in ("custom_fill", "custom_outline", "custom_shadow", "custom_ripple"):
+                self.set_custom_color(key.replace("custom_", ""), list(val), save_immediately=save)
+            elif key in ("left_ripple_rgba", "right_ripple_rgba", "halo_color_rgba"):
+                self.set_color_rgba(key, list(val), save_immediately=save)
+            elif key in (
+                "stretchiness", "morph_speed", "threshold_speed",
+                "cursor_scale", "cursor_opacity", "blur_strength",
+                "halo_radius", "halo_opacity",
+            ):
+                self.set_live_param(key, float(val), save_immediately=save)
+            elif key == "forced_state":
+                self.set_forced_state(str(val))
+            elif key in (
+                "click_squish", "click_ripple", "auto_state", "auto_hide",
+                "smart_custom_cursor", "presentation_mode", "dpi_scaling",
+                "learn_browser_grab", "check_updates",
+            ):
+                self.set_toggle(key, bool(val))
+        elif op == "action":
+            act = str(payload.get("action") or "")
+            val = payload.get("value")
+            if act == "theme":
+                if val == "custom":
+                    self.seed_custom_from_current()
+                else:
+                    self.set_theme(str(val))
+            elif act == "preset":
+                self.apply_preset(str(val))
+            elif act == "dpi_mode":
+                self.set_dpi_scaling(mode=str(val))
+            elif act == "startup":
+                self.set_startup(str(val))
+            elif act == "toggle_pause":
+                self.toggle_pause()
+            elif act == "learn":
+                ws = self._web_settings
+                def _on_upd(_status: str, msg: str) -> None:
+                    if ws is not None:
+                        ws.set_learn_message(msg)
+                ok, msg = self.start_signature_learn(str(val), on_update=_on_upd)
+                if ws is not None:
+                    ws.set_learn_message(msg if not ok else msg)
+            elif act == "learn_clear":
+                self.clear_learned_signatures()
+                if self._web_settings is not None:
+                    self._web_settings.set_learn_message("")
+            elif act == "ignore_add":
+                self.manage_ignore("add", str(val or ""))
+            elif act == "ignore_remove":
+                self.manage_ignore("remove", str(val or ""))
+            elif act == "uiaccess":
+                self.trigger_uiaccess()
+            elif act == "open_folder":
+                self.open_config_folder()
+            elif act == "check_update":
+                self.check_for_updates(manual=True)
+            elif act == "reset":
+                self.reset_config()
+            elif act == "quit":
+                self._cmd_queue.put(("quit", None))
+        return self._web_settings.pop_state() if self._web_settings is not None else self.get_status_dict()
 
     def _gc_and_trim(self) -> None:
         gc.collect()
@@ -334,8 +400,9 @@ class FluidCursorOverlay(QWidget):
             self._apply_theme_and_scale()
             self.physics.rebuild_scale()
             self.repaint()
-        elif field_name in ("halo_radius", "halo_opacity"):
-            self._rebuild_halo_cache()
+        elif field_name in ("halo_radius", "halo_opacity", "cursor_opacity"):
+            if field_name in ("halo_radius", "halo_opacity"):
+                self._rebuild_halo_cache()
             self.repaint()
         if save_immediately:
             self._autosave()
@@ -343,12 +410,87 @@ class FluidCursorOverlay(QWidget):
             self.schedule_autosave(150)
 
     def set_theme(self, theme: str) -> None:
-        if theme in THEMES:
+        if theme in THEMES or theme == "custom":
             self.cfg.theme = theme
             self._apply_theme_and_scale()
             self._autosave()
             self.repaint()
             self._notify_settings_ui()
+
+    def set_custom_color(
+        self, slot: str, rgba: list[int], save_immediately: bool = False
+    ) -> None:
+        field_map = {
+            "fill": "custom_fill_rgba",
+            "outline": "custom_outline_rgba",
+            "shadow": "custom_shadow_rgba",
+            "ripple": "custom_ripple_rgba",
+        }
+        field_name = field_map.get(slot)
+        if not field_name:
+            return
+        if self.cfg.theme != "custom":
+            cur = self.cfg.active_palette()
+            self.cfg.custom_fill_rgba = list(cur["fill"])
+            self.cfg.custom_outline_rgba = list(cur["outline"])
+            self.cfg.custom_shadow_rgba = list(cur["shadow"])
+            self.cfg.custom_ripple_rgba = list(cur["ripple"])
+            self.cfg.theme = "custom"
+        setattr(self.cfg, field_name, list(rgba))
+        self.cfg.clamp()
+        self._apply_theme_and_scale()
+        self.repaint()
+        if save_immediately:
+            self._autosave()
+        else:
+            self.schedule_autosave(150)
+        self._notify_settings_ui()
+
+    def seed_custom_from_current(self) -> None:
+        """Switches to custom theme starting from the currently selected preset colors."""
+        if self.cfg.theme != "custom":
+            cur = self.cfg.active_palette()
+            self.cfg.custom_fill_rgba = list(cur["fill"])
+            self.cfg.custom_outline_rgba = list(cur["outline"])
+            self.cfg.custom_shadow_rgba = list(cur["shadow"])
+            self.cfg.custom_ripple_rgba = list(cur["ripple"])
+            self.cfg.theme = "custom"
+            self._apply_theme_and_scale()
+            self._autosave()
+            self.repaint()
+            self._notify_settings_ui()
+
+    def check_for_updates(self, manual: bool = False) -> None:
+        if self._update_checking:
+            return
+        self._update_checking = True
+        self._notify_settings_ui()
+        from .updater import check_updates_async
+
+        def _done(info) -> None:
+            self._cmd_queue.put(("update_result", (info, manual)))
+
+        check_updates_async(_done)
+
+    def get_update_info(self):
+        return self._update_info
+
+    @property
+    def is_checking_updates(self) -> bool:
+        return self._update_checking
+
+    def open_settings_tab(self, tab_index: int) -> None:
+        tab_names = ("style", "motion", "spotlight", "system", "updates")
+        name = tab_names[max(0, min(len(tab_names) - 1, tab_index))]
+        self.open_settings(tab=name)
+
+    def open_config_folder(self) -> bool:
+        try:
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(CONFIG_PATH.parent))
+            return True
+        except Exception:
+            return False
 
     def set_scale(self, scale: float) -> None:
         self.cfg.cursor_scale = scale
@@ -383,13 +525,18 @@ class FluidCursorOverlay(QWidget):
         self.repaint()
         self._notify_settings_ui()
 
-    def set_color_rgba(self, field_name: str, rgba: list[int]) -> None:
+    def set_color_rgba(
+        self, field_name: str, rgba: list[int], save_immediately: bool = True
+    ) -> None:
         if field_name in ("left_ripple_rgba", "right_ripple_rgba", "halo_color_rgba"):
             setattr(self.cfg, field_name, list(rgba))
             self.cfg.clamp()
             if field_name == "halo_color_rgba":
                 self._rebuild_halo_cache()
-            self._autosave()
+            if save_immediately:
+                self._autosave()
+            else:
+                self.schedule_autosave(150)
             self.repaint()
             self._notify_settings_ui()
 
@@ -684,7 +831,11 @@ class FluidCursorOverlay(QWidget):
             "morph_speed": self.cfg.morph_speed,
             "threshold_speed": self.cfg.threshold_speed,
             "cursor_scale": self.cfg.cursor_scale,
+            "cursor_opacity": self.cfg.cursor_opacity,
             "blur_strength": self.cfg.blur_strength,
+            "check_updates": self.cfg.check_updates,
+            "latest_version": self._update_info.latest_version if self._update_info else "",
+            "has_update": bool(self._update_info and self._update_info.has_update),
             "smart_custom_cursor": self.cfg.smart_custom_cursor,
             "auto_state": self.cfg.auto_state,
             "click_squish": self.cfg.click_squish,
@@ -750,6 +901,36 @@ class FluidCursorOverlay(QWidget):
             elif cmd == "size":
                 self.set_scale(val)
                 self._reply("ok", f"size = {self.cfg.cursor_scale:g} (saved)")
+            elif cmd == "opacity":
+                self.set_live_param("cursor_opacity", val, save_immediately=True)
+                self._notify_settings_ui()
+                self._reply("ok", f"opacity = {int(round(self.cfg.cursor_opacity * 100))}% (saved)")
+            elif cmd == "update_result":
+                info, manual = val
+                self._update_checking = False
+                self._update_info = info
+                if info.has_update and (manual or info.latest_version != self._notified_update_ver):
+                    self._notified_update_ver = info.latest_version
+                    if self._tray is not None:
+                        from PyQt6.QtWidgets import QSystemTrayIcon
+
+                        self._tray.showMessage(
+                            "Fluid Cursor Update",
+                            f"v{info.latest_version} is available. Open Settings -> Updates to download.",
+                            QSystemTrayIcon.MessageIcon.Information,
+                            4500,
+                        )
+                if manual:
+                    if info.error:
+                        self._reply("warn", info.error)
+                    elif info.has_update:
+                        self._reply("ok", f"Update available: v{info.latest_version} -> {info.release_url}")
+                    else:
+                        self._reply("ok", f"You're up to date (v{info.current_version}).")
+                self._notify_settings_ui()
+            elif cmd == "check_update":
+                self.check_for_updates(manual=True)
+                self._reply("info", "Checking GitHub for updates…")
             elif cmd == "theme":
                 self.set_theme(val)
                 self._reply("ok", f"theme = {val} (saved)")
@@ -808,6 +989,12 @@ class FluidCursorOverlay(QWidget):
             elif cmd == "settings":
                 self.open_settings()
                 self._reply("ok", "Opened Settings Window.")
+            elif cmd == "web_rpc":
+                op, payload, done_evt, holder = val
+                holder["state"] = self._handle_web_rpc(op, payload)
+                done_evt.set()
+            elif cmd == "web_closed":
+                self._on_settings_closed()
             elif cmd == "ignore":
                 action, pat = val
                 self._reply("info", self.manage_ignore(action, pat))
@@ -846,6 +1033,11 @@ class FluidCursorOverlay(QWidget):
             elif cmd == "quit":
                 if self._save_timer.isActive():
                     self._autosave()
+                if self._web_settings is not None:
+                    try:
+                        self._web_settings.stop()
+                    except Exception:
+                        pass
                 if self._settings_win is not None:
                     try:
                         self._settings_win.hide()
@@ -1029,6 +1221,11 @@ class FluidCursorOverlay(QWidget):
             morphed_points, local_nodes = self.physics.compute_render_points()
             path = closed_catmull_rom_path(morphed_points)
 
+            use_opacity = self.cfg.cursor_opacity < 0.999
+            if use_opacity:
+                painter.save()
+                painter.setOpacity(self.cfg.cursor_opacity)
+
             blur_amt = self.physics.blur_amt
             if blur_amt > 0.015:
                 blur_reach = min(24.0, (11.5 * blur_amt) * s)
@@ -1114,6 +1311,9 @@ class FluidCursorOverlay(QWidget):
                 self._spinner_arc_pen.setColor(QColor(or_, og, ob, int(255 * fade)))
                 painter.setPen(self._spinner_arc_pen)
                 painter.drawArc(rect, int(start_deg * 16), int(span_deg * 16))
+
+            if use_opacity:
+                painter.restore()
 
         except Exception:
             self._fail_safe_abort()

@@ -4,14 +4,18 @@ Here's what's planned next for Fluid Cursor. Nothing here is set in stone — id
 
 ## Next Up
 
-- [ ] **Custom Color Themes**
-  Create and save your own fill, outline, shadow, and click-ring colors right inside Settings.
-- [ ] **Gentle Update Checker**
-  Optional tray notification when a newer version is available (never auto-downloads without asking).
 - [ ] **Per-App Profiles**
   Automatically switch feel or mode per app — for example, Spotlight Mode when OBS or PowerPoint is active, and Subtle when coding in VS Code.
 - [ ] **Quick Global Toggle Hotkey**
   Customizable shortcut to pause/resume or toggle Spotlight Mode mid-recording without touching the tray.
+
+## Shipped in v1.0.1
+
+- [x] **2-Column Settings Studio** — real 64-sample Catmull-Rom interactive sandbox, offline icons, 0 extra RAM when closed
+- [x] **Custom Color Studio & Opacity** — HSV, Hue, Opacity & Hex picker (opens only when `Custom` is selected)
+- [x] **In-App Update Check** — gentle background check against GitHub Releases (never auto-downloads)
+- [x] **Live Release Link on Website** — always points to the latest GitHub Release
+- [x] **Lag Fix & Cleaner Defaults** — cached startup check, `Auto Shapes` & `Click Squish` ON by default
 
 ## Exploring
 

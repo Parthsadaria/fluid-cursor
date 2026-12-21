@@ -14,6 +14,8 @@ NUMERIC_CMDS: dict[str, tuple[str, float, float]] = {
     "t": ("thresh", 50.0, 700.0),
     "size": ("size", 0.7, 2.0),
     "sz": ("size", 0.7, 2.0),
+    "opacity": ("opacity", 0.25, 1.0),
+    "op": ("opacity", 0.25, 1.0),
     "blur": ("blur", 0.0, 2.0),
     "b": ("blur", 0.0, 2.0),
     "halorad": ("halorad", 10.0, 64.0),
@@ -123,8 +125,9 @@ def start_cmd_loop(
                 ("snap <0.3-2.5>", "sp", "State & blob morph speed"),
                 ("thresh <50-700>", "t", "Melt trigger speed (px/s)"),
                 ("size <0.7-2.0>", "sz", "Cursor scale"),
+                ("opacity <0.25-1.0>", "op", "Cursor opacity"),
                 ("blur <0.0-2.0>", "b", "Directional motion blur"),
-                ("theme <name>", "th", f"Palette: {', '.join(THEMES.keys())}"),
+                ("theme <name>", "th", f"Palette: {', '.join([*THEMES.keys(), 'custom'])}"),
                 ("preset <name>", "pr", "Quick feel: snappy | liquid | subtle"),
                 ("state <name>", "st", "Lock state or 'auto' (see 'states')"),
                 ("present <on|off>", "pr_mode", "Presentation Mode (halo + L/R click ripples)"),
@@ -138,6 +141,7 @@ def start_cmd_loop(
                 ("autohide <on|off>", "", "Hide on fullscreen videos & games"),
                 ("uiaccess", "", "Relaunch above Alt+Tab, Start Menu & Taskbar"),
                 ("startup <on|off|status>", "", "Toggle silent Windows logon startup"),
+                ("update", "", "Check GitHub for a newer release"),
                 ("status / states / save / reset", "", "Inspect live state or persist config"),
                 ("pause / resume / p / quit", "q", "Toggle or exit cleanly (restores OS cursor)"),
             ]
@@ -186,8 +190,8 @@ def start_cmd_loop(
             tbl.add_row(
                 "Size / Blur",
                 f"{d['cursor_scale']:.2f}x  /  {d['blur_strength']:.2f}",
-                "Smart Yield",
-                yn(d["smart_custom_cursor"]),
+                "Opacity / Yield",
+                f"{int(round(d['cursor_opacity'] * 100))}%  /  {yn(d['smart_custom_cursor'])}",
             )
             tbl.add_row(
                 "Auto-State",
@@ -308,10 +312,15 @@ def start_cmd_loop(
                 else:
                     send_and_show("preset", arg1)
             elif key in ("th", "theme"):
-                if arg1 not in THEMES:
-                    show_replies([("warn", f"Themes: {', '.join(THEMES.keys())}")])
+                valid_themes = [*THEMES.keys(), "custom"]
+                if arg1 not in valid_themes:
+                    show_replies([("warn", f"Themes: {', '.join(valid_themes)}")])
                 else:
                     send_and_show("theme", arg1)
+            elif key == "update":
+                cmd_queue.put(("check_update", None))
+                show_replies(_drain_replies(reply_queue, timeout=0.5))
+                show_replies(_drain_replies(reply_queue, timeout=6.0))
             elif key in ("st", "state"):
                 valid = {"auto", *list_states()}
                 if arg1 not in valid:

@@ -9,6 +9,7 @@ TASK_NAME = "FluidCursorStartup"
 REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 REG_NAME = "FluidCursor"
 CREATE_NO_WINDOW = 0x08000000
+_cached_startup_status: str | None = None
 
 
 def _resolve_pythonw() -> Path:
@@ -58,14 +59,19 @@ def _remove_task() -> bool:
     return res.returncode == 0
 
 
-def get_startup_status() -> str:
+def get_startup_status(force_refresh: bool = False) -> str:
+    global _cached_startup_status
+    if not force_refresh and _cached_startup_status is not None:
+        return _cached_startup_status
     has_task = _task_exists()
     has_reg = _reg_exists()
     if has_task:
-        return "ON (Task Scheduler - silent UIAccess above Alt+Tab)"
-    if has_reg:
-        return "ON (User Registry - standard mode)"
-    return "OFF"
+        _cached_startup_status = "ON (Task Scheduler - silent UIAccess above Alt+Tab)"
+    elif has_reg:
+        _cached_startup_status = "ON (User Registry - standard mode)"
+    else:
+        _cached_startup_status = "OFF"
+    return _cached_startup_status
 
 
 def _build_startup_command(extra_args: str) -> str:
@@ -100,6 +106,8 @@ def enable_startup() -> tuple[bool, str]:
         )
         if res.returncode == 0:
             _remove_reg()
+            global _cached_startup_status
+            _cached_startup_status = "ON (Task Scheduler - silent UIAccess above Alt+Tab)"
             return (
                 True,
                 "Startup ON via Task Scheduler (silent UIAccess on logon - works above Alt+Tab).",
@@ -110,6 +118,7 @@ def enable_startup() -> tuple[bool, str]:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, REG_NAME, 0, winreg.REG_SZ, cmd)
+        _cached_startup_status = "ON (User Registry - standard mode)"
         return (
             True,
             "Startup ON via Registry (standard mode). For silent above-Alt+Tab boot, run 'uiaccess' then 'startup on'.",
@@ -119,12 +128,15 @@ def enable_startup() -> tuple[bool, str]:
 
 
 def disable_startup() -> tuple[bool, str]:
+    global _cached_startup_status
     _remove_reg()
     had_task = _task_exists()
     if had_task:
         if not _remove_task():
+            get_startup_status(force_refresh=True)
             return (
                 False,
                 "Removed Registry entry, but deleting the elevated Task Scheduler entry requires Admin (type 'uiaccess' then 'startup off').",
             )
+    _cached_startup_status = "OFF"
     return True, "Startup OFF (removed from Windows logon)."

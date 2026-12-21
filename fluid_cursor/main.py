@@ -65,7 +65,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--thresh", type=float, help="Melt speed px/s (50-700)")
     p.add_argument("--size", type=float, help="Cursor scale (0.7-2.0)")
     p.add_argument("--blur", type=float, help="Motion blur (0.0-2.0)")
-    p.add_argument("--theme", choices=list(THEMES.keys()), help="Color theme")
+    p.add_argument("--theme", choices=[*THEMES.keys(), "custom"], help="Color theme")
     p.add_argument("--_uiaccess-child", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--_watchdog", type=int, help=argparse.SUPPRESS)
     return p.parse_args()
@@ -192,6 +192,8 @@ def main() -> None:
 
         overlay.show()
         QTimer.singleShot(450, lambda: (gc.collect(), trim_working_set()))
+        if cfg.check_updates:
+            QTimer.singleShot(4000, lambda: overlay.check_for_updates(manual=False))
 
         interactive = (
             not args.background

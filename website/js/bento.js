@@ -327,7 +327,8 @@
     const dlExeBtn = document.getElementById('modal-dl-exe');
     if (dlExeBtn) {
       dlExeBtn.addEventListener('click', () => {
-        showToast('Downloading Fluid Cursor v1.0.0…', 'blue');
+        const tag = (FluidSite.latestRelease && FluidSite.latestRelease.tag) || 'latest';
+        showToast(`Downloading Fluid Cursor ${tag}…`, 'blue');
       });
     }
     const copyQuickBtn = document.getElementById('modal-copy-cmd');

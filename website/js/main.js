@@ -9,7 +9,10 @@
     initMorphLabAndTiles,
     initBentoDemos,
     initModalAndFaq,
+    initLatestRelease,
   } = FluidSite;
+
+  if (typeof initLatestRelease === 'function') initLatestRelease();
 
   const shaders = initShaders();
   const globalCursor = initGlobalCursor(shaders);
