@@ -1,0 +1,41 @@
+{
+  "stretchiness": 1.0,
+  "morph_speed": 1.15,
+  "threshold_speed": 220.0,
+  "cursor_scale": 0.8,
+  "blur_strength": 1.0,
+  "theme": "dark",
+  "auto_state": true,
+  "auto_hide": true,
+  "smart_custom_cursor": true,
+  "click_squish": true,
+  "click_ripple": false,
+  "forced_state": "auto",
+  "ignore_apps": [],
+  "presentation_mode": false,
+  "halo_radius": 24.0,
+  "halo_opacity": 0.28,
+  "left_ripple_rgba": [
+    255,
+    255,
+    255,
+    215
+  ],
+  "right_ripple_rgba": [
+    56,
+    148,
+    255,
+    230
+  ],
+  "halo_color_rgba": [
+    255,
+    224,
+    102,
+    255
+  ],
+  "learn_browser_grab": true,
+  "learned_grab_hashes": [],
+  "learned_grabbing_hashes": [],
+  "dpi_scaling": true,
+  "dpi_mode": "effective"
+}

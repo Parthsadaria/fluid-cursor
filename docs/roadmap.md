@@ -33,6 +33,6 @@ Here's what's planned next for Fluid Cursor. Nothing here is set in stone — id
 - [x] Spotlight / Recording Mode with soft glow + left/right click rings
 - [x] Chrome / Edge `grab` & `grabbing` cursor learning
 - [x] Multi-monitor DPI scaling (`Match Windows Scale` & `Match Physical Size`)
-- [x] Refresh-rate matched polling (up to 250 FPS cap) + idle sleep
+- [x] Idle sleep & lightweight background polling
 - [x] Separate safety watchdog + **`Ctrl + Alt + Q`** emergency reset
 - [x] Auto-save `config.json`, ignore list, and `Start with Windows`

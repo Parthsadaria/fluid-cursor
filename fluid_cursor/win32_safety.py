@@ -1,0 +1,685 @@
+import ctypes
+from ctypes import wintypes
+import os
+import subprocess
+import sys
+import time
+
+# ---------------------------------------------------------------------------
+# Win32 API Setup (32-bit & 64-bit safe)
+# ---------------------------------------------------------------------------
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+try:
+    winmm = ctypes.WinDLL("winmm", use_last_error=True)
+except OSError:
+    winmm = None
+try:
+    shcore = ctypes.WinDLL("shcore", use_last_error=True)
+except OSError:
+    shcore = None
+
+HCURSOR = wintypes.HANDLE
+
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_NOACTIVATE = 0x08000000
+
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+
+SPI_SETCURSORS = 0x0057
+CREATE_NO_WINDOW = 0x08000000
+CURSOR_SHOWING = 0x00000001
+VK_LBUTTON = 0x01
+VK_RBUTTON = 0x02
+GA_ROOT = 2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+MONITOR_DEFAULTTONEAREST = 2
+MDT_EFFECTIVE_DPI = 0
+MDT_RAW_DPI = 1
+
+# Windows Z-Order Band IDs (visual rank; ZBID_UIACCESS=2 sits above Alt+Tab & Start Menu)
+ZBID_DESKTOP = 1
+ZBID_UIACCESS = 2
+ZBID_VISUAL_RANK: dict[int, int] = {
+    0: 0,    # ZBID_DEFAULT
+    1: 10,   # ZBID_DESKTOP
+    12: 20,  # ZBID_IMMERSIVE_BACKGROUND
+    5: 30,   # ZBID_IMMERSIVE_APPCHROME
+    6: 40,   # ZBID_IMMERSIVE_MOGO (Start Menu / Taskbar)
+    8: 50,   # ZBID_IMMERSIVE_INACTIVEMOBODY
+    9: 60,   # ZBID_IMMERSIVE_INACTIVEDOCK
+    10: 70,  # ZBID_IMMERSIVE_ACTIVEMOBODY
+    11: 80,  # ZBID_IMMERSIVE_ACTIVEDOCK
+    7: 90,   # ZBID_IMMERSIVE_EDGY
+    4: 100,  # ZBID_IMMERSIVE_NOTIFICATION
+    16: 110, # ZBID_SYSTEM_TOOLS (Alt+Tab, Always-on-Top Task Manager)
+    17: 120, # ZBID_LOCK
+    18: 130, # ZBID_ABOVELOCK_UX
+    3: 140,  # ZBID_IMMERSIVE_IHM
+    15: 150, # ZBID_GENUINE_WINDOWS
+    2: 200,  # ZBID_UIACCESS (Highest!)
+}
+
+# Standard Windows system cursors replaced by SetSystemCursor
+SYSTEM_CURSOR_STATE_MAP: dict[int, str] = {
+    32512: "arrow",        # IDC_ARROW
+    32513: "text",         # IDC_IBEAM
+    32514: "wait",         # IDC_WAIT
+    32515: "crosshair",    # IDC_CROSS
+    32516: "arrow",        # IDC_UPARROW
+    32642: "resize_nwse",  # IDC_SIZENWSE
+    32643: "resize_nesw",  # IDC_SIZENESW
+    32644: "resize_h",     # IDC_SIZEWE
+    32645: "resize_v",     # IDC_SIZENS
+    32646: "grab",         # IDC_SIZEALL
+    32648: "not_allowed",  # IDC_NO
+    32649: "pointer",      # IDC_HAND
+    32650: "progress",     # IDC_APPSTARTING
+    32651: "pointer",      # IDC_HELP
+    32671: "pointer",      # IDC_PIN (Win10/11)
+    32672: "pointer",      # IDC_PERSON (Win10/11)
+}
+
+
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hCursor", HCURSOR),
+        ("ptScreenPos", wintypes.POINT),
+    ]
+
+
+user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+user32.LoadCursorW.restype = HCURSOR
+
+user32.CreateCursor.argtypes = [
+    wintypes.HINSTANCE,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+]
+user32.CreateCursor.restype = HCURSOR
+
+user32.SetSystemCursor.argtypes = [HCURSOR, wintypes.DWORD]
+user32.SetSystemCursor.restype = wintypes.BOOL
+
+user32.DestroyCursor.argtypes = [HCURSOR]
+user32.DestroyCursor.restype = wintypes.BOOL
+
+user32.GetCursorInfo.argtypes = [ctypes.POINTER(CURSORINFO)]
+user32.GetCursorInfo.restype = wintypes.BOOL
+
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wintypes.HWND
+
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+user32.SystemParametersInfoW.argtypes = [
+    wintypes.UINT,
+    wintypes.UINT,
+    wintypes.LPVOID,
+    wintypes.UINT,
+]
+user32.SystemParametersInfoW.restype = wintypes.BOOL
+
+_GetWindowBand = getattr(user32, "GetWindowBand", None)
+if _GetWindowBand is not None:
+    _GetWindowBand.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _GetWindowBand.restype = wintypes.BOOL
+
+_GetWindowLongPtr = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+_SetWindowLongPtr = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+_GetWindowLongPtr.argtypes = [wintypes.HWND, ctypes.c_int]
+_GetWindowLongPtr.restype = ctypes.c_ssize_t
+_SetWindowLongPtr.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+_SetWindowLongPtr.restype = ctypes.c_ssize_t
+
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    wintypes.HWND,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+user32.SetWindowPos.restype = wintypes.BOOL
+
+PHANDLER_ROUTINE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+kernel32.SetConsoleCtrlHandler.argtypes = [PHANDLER_ROUTINE, wintypes.BOOL]
+kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
+
+kernel32.GetCurrentProcess.argtypes = []
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+]
+kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+kernel32.SetProcessWorkingSetSize.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_size_t,
+    ctypes.c_size_t,
+]
+kernel32.SetProcessWorkingSetSize.restype = wintypes.BOOL
+
+kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.WaitForSingleObject.restype = wintypes.DWORD
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
+
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HANDLE
+
+_GetDpiForSystem = getattr(user32, "GetDpiForSystem", None)
+if _GetDpiForSystem is not None:
+    _GetDpiForSystem.argtypes = []
+    _GetDpiForSystem.restype = wintypes.UINT
+
+_GetDpiForMonitor = getattr(shcore, "GetDpiForMonitor", None) if shcore is not None else None
+if _GetDpiForMonitor is not None:
+    _GetDpiForMonitor.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.POINTER(wintypes.UINT),
+        ctypes.POINTER(wintypes.UINT),
+    ]
+    _GetDpiForMonitor.restype = ctypes.c_long
+
+
+def restore_system_cursors() -> None:
+    user32.SystemParametersInfoW(SPI_SETCURSORS, 0, None, 0)
+
+
+def apply_click_through_style(hwnd: int) -> None:
+    ex_style = _GetWindowLongPtr(hwnd, GWL_EXSTYLE)
+    _SetWindowLongPtr(
+        hwnd,
+        GWL_EXSTYLE,
+        ex_style
+        | WS_EX_LAYERED
+        | WS_EX_TRANSPARENT
+        | WS_EX_TOOLWINDOW
+        | WS_EX_NOACTIVATE,
+    )
+
+
+def ensure_window_topmost(hwnd: int) -> None:
+    user32.SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+    )
+
+
+def get_foreground_hwnd() -> int:
+    h = user32.GetForegroundWindow()
+    return int(h) if h else 0
+
+
+def get_window_band(hwnd: int) -> int:
+    if _GetWindowBand is None or not hwnd:
+        return ZBID_DESKTOP
+    band = wintypes.DWORD(ZBID_DESKTOP)
+    if _GetWindowBand(hwnd, ctypes.byref(band)):
+        return int(band.value)
+    return ZBID_DESKTOP
+
+
+def is_higher_band_obstructing(overlay_hwnd: int, cursor_x: int, cursor_y: int) -> bool:
+    """Returns True if Alt+Tab / Start Menu sits in a higher Z-band than our overlay."""
+    my_band = get_window_band(overlay_hwnd)
+    if my_band == ZBID_UIACCESS:
+        return False
+
+    my_rank = ZBID_VISUAL_RANK.get(my_band, 10)
+
+    fg = user32.GetForegroundWindow()
+    if fg and int(fg) != overlay_hwnd:
+        if ZBID_VISUAL_RANK.get(get_window_band(int(fg)), 10) > my_rank:
+            return True
+
+    under = user32.WindowFromPoint(wintypes.POINT(int(cursor_x), int(cursor_y)))
+    if under:
+        root = user32.GetAncestor(under, GA_ROOT) or under
+        if int(root) != overlay_hwnd:
+            if ZBID_VISUAL_RANK.get(get_window_band(int(root)), 10) > my_rank:
+                return True
+
+    return False
+
+
+def _read_window_title_and_exe(hwnd: int) -> tuple[str, str]:
+    if not hwnd:
+        return "", ""
+
+    title = ""
+    length = user32.GetWindowTextLengthW(hwnd)
+    if length > 0:
+        buf = ctypes.create_unicode_buffer(min(length + 1, 512))
+        user32.GetWindowTextW(hwnd, buf, len(buf))
+        title = buf.value.lower()
+
+    exe = ""
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value:
+        h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if h_proc:
+            try:
+                pbuf = ctypes.create_unicode_buffer(260)
+                sz = wintypes.DWORD(len(pbuf))
+                if kernel32.QueryFullProcessImageNameW(h_proc, 0, pbuf, ctypes.byref(sz)):
+                    exe = os.path.basename(pbuf.value).lower()
+            finally:
+                kernel32.CloseHandle(h_proc)
+
+    return title, exe
+
+
+def matches_ignored_window(
+    overlay_hwnd: int, cursor_x: int, cursor_y: int, patterns: list[str]
+) -> bool:
+    """
+    Matches user ignore patterns against the window under the cursor (title + exe).
+    Browser window titles include the active website/tab name (e.g. 'Figma', 'Excalidraw').
+    """
+    if not patterns:
+        return False
+
+    under = user32.WindowFromPoint(wintypes.POINT(int(cursor_x), int(cursor_y)))
+    target_hwnd = 0
+    if under:
+        root = user32.GetAncestor(under, GA_ROOT) or under
+        if int(root) != overlay_hwnd:
+            target_hwnd = int(root)
+    if not target_hwnd:
+        fg = user32.GetForegroundWindow()
+        if fg and int(fg) != overlay_hwnd:
+            target_hwnd = int(fg)
+
+    if not target_hwnd:
+        return False
+
+    title, exe = _read_window_title_and_exe(target_hwnd)
+    if not title and not exe:
+        return False
+
+    for pat in patterns:
+        if pat in title or pat in exe:
+            return True
+    return False
+
+
+def get_mouse_buttons() -> tuple[bool, bool]:
+    """Returns (left_down, right_down) via GetAsyncKeyState."""
+    return (
+        (user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0,
+        (user32.GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0,
+    )
+
+
+def is_left_button_down() -> bool:
+    return get_mouse_buttons()[0]
+
+
+def get_monitor_handle_at(x: int, y: int) -> int:
+    """Returns the HMONITOR (as int) nearest to screen point (x, y)."""
+    h_mon = user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), MONITOR_DEFAULTTONEAREST)
+    return int(h_mon) if h_mon else 0
+
+
+def _clamp_dpi(dx: int, dy: int) -> tuple[int, int]:
+    return (
+        max(48, min(480, int(dx))),
+        max(48, min(480, int(dy))),
+    )
+
+
+def get_monitor_dpi(h_monitor: int, mode: str = "effective") -> tuple[int, int]:
+    """
+    Queries monitor DPI via shcore.GetDpiForMonitor with fallback to GetDpiForSystem / 96.
+    In 'raw' mode, falls back to MDT_EFFECTIVE_DPI if raw EDID DPI is missing or invalid.
+    """
+    if _GetDpiForMonitor is not None and h_monitor:
+        dx = wintypes.UINT(0)
+        dy = wintypes.UINT(0)
+        if mode == "raw":
+            hr = _GetDpiForMonitor(
+                wintypes.HANDLE(h_monitor),
+                MDT_RAW_DPI,
+                ctypes.byref(dx),
+                ctypes.byref(dy),
+            )
+            if hr == 0 and 60 <= dx.value <= 400 and 60 <= dy.value <= 400:
+                return _clamp_dpi(dx.value, dy.value)
+
+        hr = _GetDpiForMonitor(
+            wintypes.HANDLE(h_monitor),
+            MDT_EFFECTIVE_DPI,
+            ctypes.byref(dx),
+            ctypes.byref(dy),
+        )
+        if hr == 0 and dx.value > 0 and dy.value > 0:
+            return _clamp_dpi(dx.value, dy.value)
+
+    if _GetDpiForSystem is not None:
+        try:
+            sys_dpi = int(_GetDpiForSystem())
+            if sys_dpi > 0:
+                return _clamp_dpi(sys_dpi, sys_dpi)
+        except Exception:
+            pass
+    return (96, 96)
+
+
+def get_monitor_dpi_at(x: int, y: int, mode: str = "effective") -> tuple[int, int, int]:
+    """Returns (h_monitor_int, dpi_x, dpi_y) safely clamped to [48, 480]."""
+    h_mon = get_monitor_handle_at(x, y)
+    dx, dy = get_monitor_dpi(h_mon, mode=mode)
+    return h_mon, dx, dy
+
+
+def trim_working_set() -> None:
+    try:
+        kernel32.SetProcessWorkingSetSize(
+            kernel32.GetCurrentProcess(),
+            ctypes.c_size_t(-1),
+            ctypes.c_size_t(-1),
+        )
+    except Exception:
+        pass
+
+
+def begin_high_res_timer() -> bool:
+    if winmm is None:
+        return False
+    try:
+        winmm.timeBeginPeriod(1)
+        return True
+    except Exception:
+        return False
+
+
+def end_high_res_timer() -> None:
+    if winmm is not None:
+        try:
+            winmm.timeEndPeriod(1)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Out-of-Process Low-RAM Crash Watchdog + Global Emergency Hotkey (Ctrl+Alt+Q)
+# ---------------------------------------------------------------------------
+WATCHDOG_SCRIPT = r"""
+import ctypes
+from ctypes import wintypes
+import sys
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+u32 = ctypes.WinDLL("user32", use_last_error=True)
+
+SYNCHRONIZE = 0x00100000
+PROCESS_TERMINATE = 0x0001
+WAIT_TIMEOUT = 0x00000102
+SPI_SETCURSORS = 0x0057
+
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_Q = 0x51
+
+k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+k32.OpenProcess.restype = wintypes.HANDLE
+k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+k32.WaitForSingleObject.restype = wintypes.DWORD
+k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+k32.TerminateProcess.restype = wintypes.BOOL
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+k32.CloseHandle.restype = wintypes.BOOL
+k32.GetCurrentProcess.argtypes = []
+k32.GetCurrentProcess.restype = wintypes.HANDLE
+k32.SetProcessWorkingSetSize.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t]
+k32.SetProcessWorkingSetSize.restype = wintypes.BOOL
+
+u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+u32.GetAsyncKeyState.restype = ctypes.c_short
+u32.SystemParametersInfoW.argtypes = [
+    wintypes.UINT, wintypes.UINT, wintypes.LPVOID, wintypes.UINT
+]
+u32.SystemParametersInfoW.restype = wintypes.BOOL
+
+def restore():
+    u32.SystemParametersInfoW(SPI_SETCURSORS, 0, None, 0)
+
+def panic_down():
+    return (
+        (u32.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+        and (u32.GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+        and (u32.GetAsyncKeyState(VK_Q) & 0x8000) != 0
+    )
+
+k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+
+pid = int(sys.argv[1])
+h_parent = k32.OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, False, pid)
+if not h_parent:
+    h_parent = k32.OpenProcess(SYNCHRONIZE, False, pid)
+
+try:
+    if h_parent:
+        while True:
+            if k32.WaitForSingleObject(h_parent, 80) != WAIT_TIMEOUT:
+                break
+            if panic_down():
+                restore()
+                k32.TerminateProcess(h_parent, 0)
+                break
+    else:
+        sys.stdin.read()
+finally:
+    restore()
+    if h_parent:
+        k32.CloseHandle(h_parent)
+"""
+
+
+def run_watchdog_loop(parent_pid: int) -> None:
+    """Out-of-process watchdog entrypoint used by frozen PyInstaller builds."""
+    SYNCHRONIZE = 0x00100000
+    PROCESS_TERMINATE = 0x0001
+    WAIT_TIMEOUT = 0x00000102
+    VK_CONTROL = 0x11
+    VK_MENU = 0x12
+    VK_Q = 0x51
+
+    def _panic_down() -> bool:
+        return (
+            (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+            and (user32.GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+            and (user32.GetAsyncKeyState(VK_Q) & 0x8000) != 0
+        )
+
+    trim_working_set()
+    h_parent = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, False, parent_pid)
+    if not h_parent:
+        h_parent = kernel32.OpenProcess(SYNCHRONIZE, False, parent_pid)
+
+    try:
+        if h_parent:
+            while True:
+                if kernel32.WaitForSingleObject(h_parent, 80) != WAIT_TIMEOUT:
+                    break
+                if _panic_down():
+                    restore_system_cursors()
+                    kernel32.TerminateProcess(h_parent, 0)
+                    break
+        else:
+            sys.stdin.read()
+    finally:
+        restore_system_cursors()
+        if h_parent:
+            kernel32.CloseHandle(h_parent)
+
+
+class SafeSystemCursorManager:
+    """
+    5-layer crash-safe Windows cursor manager + smart custom-cursor detector.
+    """
+
+    def __init__(self) -> None:
+        self._hidden = False
+        self._watchdog: subprocess.Popen | None = None
+        self._and_mask = (ctypes.c_ubyte * 128)(*([0xFF] * 128))
+        self._xor_mask = (ctypes.c_ubyte * 128)(*([0x00] * 128))
+        self._handle_to_state: dict[int, str] = {}
+        self._cursor_info = CURSORINFO(cbSize=ctypes.sizeof(CURSORINFO))
+
+        self._console_cb = PHANDLER_ROUTINE(self._on_console_event)
+        kernel32.SetConsoleCtrlHandler(self._console_cb, True)
+        self._record_system_handles()
+
+    def _on_console_event(self, _ctrl_type: int) -> bool:
+        restore_system_cursors()
+        return False
+
+    def _record_system_handles(self) -> None:
+        for cid, state_name in SYSTEM_CURSOR_STATE_MAP.items():
+            h = user32.LoadCursorW(None, ctypes.c_void_p(cid))
+            if h:
+                self._handle_to_state[int(h)] = state_name
+
+    def is_system_cursor_handle(self, h_cursor: int) -> bool:
+        return h_cursor in self._handle_to_state
+
+    def poll_os_cursor_ex(self) -> tuple[bool, str, bool, int]:
+        """
+        Returns (os_cursor_visible, state_name, is_custom_cursor, h_cursor_int).
+        is_custom_cursor is True whenever a website/app sets a private non-system HCURSOR
+        (e.g. CSS cursor: url(...), Chromium cursor: none blank cursor, Figma/Photoshop tools).
+        """
+        self._cursor_info.cbSize = ctypes.sizeof(CURSORINFO)
+        if not user32.GetCursorInfo(ctypes.byref(self._cursor_info)):
+            return True, "arrow", False, 0
+
+        visible = (self._cursor_info.flags & CURSOR_SHOWING) != 0
+        h_val = int(self._cursor_info.hCursor) if self._cursor_info.hCursor else 0
+
+        if not visible or h_val == 0:
+            return False, "arrow", False, h_val
+
+        state = self._handle_to_state.get(h_val)
+        if state is None:
+            # Non-system HCURSOR -> website or app is displaying a custom cursor
+            return True, "arrow", True, h_val
+        return True, state, False, h_val
+
+    def poll_os_cursor(self) -> tuple[bool, str, bool]:
+        """Returns (os_cursor_visible, state_name, is_custom_cursor)."""
+        visible, state, is_custom, _ = self.poll_os_cursor_ex()
+        return visible, state, is_custom
+
+    def start_watchdog(self) -> bool:
+        if self._watchdog is not None and self._watchdog.poll() is None:
+            return True
+
+        if getattr(sys, "frozen", False):
+            candidates = [[sys.executable, "--_watchdog", str(os.getpid())]]
+        else:
+            candidates = [
+                [sys.executable, *flags, WATCHDOG_SCRIPT, str(os.getpid())]
+                for flags in (["-I", "-S", "-c"], ["-c"])
+            ]
+
+        for cmd in candidates:
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+                time.sleep(0.03)
+                if proc.poll() is None:
+                    self._watchdog = proc
+                    return True
+            except Exception:
+                pass
+        self._watchdog = None
+        return False
+
+    def hide(self) -> bool:
+        if self._hidden:
+            return True
+        if not self.start_watchdog():
+            return False
+
+        self._record_system_handles()
+        replaced_any = False
+        for cid in SYSTEM_CURSOR_STATE_MAP:
+            h_cur = user32.CreateCursor(
+                None,
+                0,
+                0,
+                32,
+                32,
+                ctypes.byref(self._and_mask),
+                ctypes.byref(self._xor_mask),
+            )
+            if h_cur:
+                if user32.SetSystemCursor(h_cur, cid):
+                    replaced_any = True
+                else:
+                    user32.DestroyCursor(h_cur)
+
+        self._record_system_handles()
+        self._hidden = replaced_any
+        return replaced_any
+
+    def restore(self) -> None:
+        restore_system_cursors()
+        self._hidden = False
+
+    def cleanup(self) -> None:
+        self.restore()

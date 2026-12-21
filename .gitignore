@@ -1,9 +1,4 @@
-# Keep application source code and local build artifacts out of git (closed source)
-fluid_cursor/
-run.py
-build_exe.py
-config.json
-website.html
+# Build outputs & caches
 build/
 dist/
 __pycache__/
@@ -11,3 +6,6 @@ __pycache__/
 *.pyo
 *.spec
 .fluid_cursor.pid
+
+# Legacy single-file prototype
+website.html

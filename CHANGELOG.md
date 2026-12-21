@@ -13,7 +13,7 @@ First public Windows 64-bit release (`FluidCursor-v1.0.0-win64.zip`).
 - **Spotlight Mode** for screen recordings with a soft glow and customizable left/right click rings
 - **Browser Hand Detection** to capture and recognize custom `grab` / `grabbing` cursors in Chrome and Edge
 - **Multi-Monitor DPI Scaling** (`Match Windows Scale` or `Match Physical Size`) with smooth transitions across screens
-- **Performance optimizations:** monitor-matched refresh rate (up to 250 FPS cap), idle sleep (0 repaints when still), adaptive idle polling, and RAM trimming after closing Settings
+- **Lightweight:** sleeps when still, trims RAM after closing Settings
 - **Safety net:** separate watchdog helper restores the normal Windows mouse on crash or force-close, plus global **`Ctrl + Alt + Q`** reset hotkey
-- **Standalone spinner** for both `Loading` (`wait`) and `Working` (`progress`) states
+- **Working cursor:** arrow with a small loading spinner badge tucked beside it (`progress`), while `Loading` (`wait`) stays the standalone spinner disc
 - **Ignore list, auto-save (`config.json`), Start with Windows, and optional Admin mode** to display above Alt+Tab / Start Menu / Taskbar

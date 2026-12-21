@@ -1,0 +1,1119 @@
+import gc
+import math
+import queue
+import traceback
+
+import time
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QCursor, QPainter, QPen, QRadialGradient
+from PyQt6.QtWidgets import QApplication, QWidget
+
+from .config import CONFIG_PATH, THEMES, CursorConfig
+from .cursor_signatures import CursorSignatureMatcher
+from .geometry import closed_catmull_rom_path
+from .physics import FluidPhysicsEngine
+from .startup import disable_startup, enable_startup, get_startup_status
+from .states import list_states
+from .uiaccess import has_uiaccess, relaunch_as_admin
+from .win32_safety import (
+    ZBID_UIACCESS,
+    SafeSystemCursorManager,
+    apply_click_through_style,
+    ensure_window_topmost,
+    get_foreground_hwnd,
+    get_monitor_dpi_at,
+    get_monitor_handle_at,
+    get_mouse_buttons,
+    get_window_band,
+    is_higher_band_obstructing,
+    matches_ignored_window,
+    trim_working_set,
+)
+
+
+class FluidCursorOverlay(QWidget):
+    CANVAS_HALF = 148
+
+    def __init__(
+        self,
+        config: CursorConfig,
+        cursor_mgr: SafeSystemCursorManager,
+        cmd_queue: queue.SimpleQueue,
+        reply_queue: queue.SimpleQueue | None = None,
+    ) -> None:
+        super().__init__()
+        self.cfg = config
+        self._cursor_mgr = cursor_mgr
+        self._cmd_queue = cmd_queue
+        self._reply_queue = reply_queue
+        self._tray = None
+        self._settings_win = None
+
+        self._paused = False
+        self._os_visible = True
+        self._yield_custom_cursor = False
+        self._yield_native_cursor = False
+        self._last_fg_hwnd = 0
+        self._frame_count = 0
+
+        self._sig_matcher = CursorSignatureMatcher()
+        self._sig_matcher.refresh_mappings(
+            self.cfg.learned_grab_hashes, self.cfg.learned_grabbing_hashes
+        )
+        self._learn_session: dict | None = None
+
+        self._last_hmonitor = 0
+        self._current_dpi_x = 96
+        self._current_qt_dpr = 1.0
+        self._current_refresh_hz = 120.0
+        self._timer_interval_ms = 8
+        self._idle_ticks = 0
+        self._in_idle_throttle = False
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+
+        size = self.CANVAS_HALF * 2
+        self.resize(size, size)
+
+        init_pos = QCursor.pos()
+        self.physics = FluidPhysicsEngine(self.cfg, init_pos)
+
+        self._shadow_pen = QPen()
+        self._shadow_brush = QColor()
+        self._outline_pen = QPen()
+        self._fill_color = QColor()
+        self._blur_outline_pen = QPen()
+        self._blur_fill_color = QColor()
+        self._ripple_pen = QPen()
+        self._ripple_edge_pen = QPen()
+        self._spinner_track_pen = QPen()
+        self._spinner_arc_pen = QPen()
+        self._halo_brush: QBrush | None = None
+        self._halo_cache_key: tuple | None = None
+        self._halo_radius_px = 0.0
+
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self._autosave)
+
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self._safe_tick)
+
+        self._refresh_monitor_dpi(init_pos, force=True, immediate=True)
+        self._apply_theme_and_scale()
+        self._move_centered(init_pos, verify_alignment=True)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(lambda _s: self._on_screens_changed())
+            app.screenRemoved.connect(lambda _s: self._on_screens_changed())
+            app.primaryScreenChanged.connect(lambda _s: self._on_screens_changed())
+
+        self._timer.start(self._timer_interval_ms)
+
+    @property
+    def is_paused(self) -> bool:
+        return self._paused
+
+    def attach_tray(self, tray) -> None:
+        self._tray = tray
+
+    def _reply(self, kind: str, payload) -> None:
+        if self._reply_queue is not None:
+            self._reply_queue.put((kind, payload))
+
+    def _autosave(self) -> None:
+        self._save_timer.stop()
+        self.cfg.save()
+
+    def schedule_autosave(self, delay_ms: int = 150) -> None:
+        self._save_timer.start(delay_ms)
+
+    def _notify_settings_ui(self) -> None:
+        if self._settings_win is not None:
+            try:
+                self._settings_win.sync_from_config()
+            except Exception:
+                pass
+
+    def _effective_scale(self) -> float:
+        return self.cfg.cursor_scale * self.physics.dpi_factor
+
+    def _on_screens_changed(self) -> None:
+        self._refresh_monitor_dpi(QCursor.pos(), force=True)
+        self._notify_settings_ui()
+
+    def _move_centered(self, pos: QPoint, verify_alignment: bool = False) -> None:
+        target_x = pos.x() - self.CANVAS_HALF
+        target_y = pos.y() - self.CANVAS_HALF
+        self.move(target_x, target_y)
+        if verify_alignment:
+            expected_size = self.CANVAS_HALF * 2
+            if self.width() != expected_size or self.height() != expected_size:
+                self.resize(expected_size, expected_size)
+                self.move(target_x, target_y)
+            local_tip = self.mapFromGlobal(pos)
+            dx = local_tip.x() - self.CANVAS_HALF
+            dy = local_tip.y() - self.CANVAS_HALF
+            if (dx != 0 or dy != 0) and abs(dx) <= 6 and abs(dy) <= 6:
+                self.move(self.x() + dx, self.y() + dy)
+
+    def _refresh_monitor_dpi(
+        self, pos: QPoint, force: bool = False, immediate: bool = False
+    ) -> None:
+        h_mon = get_monitor_handle_at(pos.x(), pos.y())
+        if not force and h_mon == self._last_hmonitor and h_mon != 0:
+            return
+
+        _, dpi_x, _ = get_monitor_dpi_at(pos.x(), pos.y(), mode=self.cfg.dpi_mode)
+        screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
+        qt_dpr = float(screen.devicePixelRatio()) if screen else 1.0
+        hz = float(screen.refreshRate()) if (screen and screen.refreshRate() > 20) else 60.0
+
+        if not self.cfg.dpi_scaling:
+            target_factor = 1.0
+        elif self.cfg.dpi_mode == "raw":
+            prim = QApplication.primaryScreen()
+            prim_dpr = float(prim.devicePixelRatio()) if prim else 1.0
+            prim_pt = prim.geometry().center() if prim else QPoint(0, 0)
+            _, prim_raw_x, _ = get_monitor_dpi_at(prim_pt.x(), prim_pt.y(), mode="raw")
+            target_factor = (dpi_x / max(prim_raw_x, 48)) / max(qt_dpr / max(prim_dpr, 0.5), 0.5)
+        else:
+            desired_ratio = dpi_x / 96.0
+            target_factor = desired_ratio / max(qt_dpr, 0.5)
+
+        target_factor = max(0.55, min(2.0, target_factor))
+        self.physics.set_target_dpi_factor(target_factor, immediate=immediate)
+
+        self._last_hmonitor = h_mon
+        self._current_dpi_x = dpi_x
+        self._current_qt_dpr = qt_dpr
+        self._current_refresh_hz = hz
+
+        new_interval = max(4, min(16, int(round(1000.0 / hz))))
+        if new_interval != self._timer_interval_ms:
+            self._timer_interval_ms = new_interval
+            if self._timer.isActive() and not self._in_idle_throttle:
+                self._timer.setInterval(new_interval)
+
+        if force or immediate:
+            self._move_centered(pos, verify_alignment=True)
+        self._rebuild_halo_cache()
+
+    def _rebuild_halo_cache(self) -> None:
+        s = self._effective_scale()
+        halo_r = min(float(self.CANVAS_HALF - 6), self.cfg.halo_radius * s)
+        self._halo_radius_px = halo_r
+        hc = self.cfg.halo_color_rgba
+        eff_alpha = (hc[3] / 255.0) * self.cfg.halo_opacity
+        key = (round(halo_r, 2), round(eff_alpha, 4), hc[0], hc[1], hc[2])
+        if key == self._halo_cache_key and self._halo_brush is not None:
+            return
+        self._halo_cache_key = key
+        grad = QRadialGradient(0.0, 0.0, max(1.0, halo_r))
+        grad.setColorAt(0.0, QColor(hc[0], hc[1], hc[2], int(round(255 * eff_alpha))))
+        grad.setColorAt(0.55, QColor(hc[0], hc[1], hc[2], int(round(145 * eff_alpha))))
+        grad.setColorAt(0.85, QColor(hc[0], hc[1], hc[2], int(round(45 * eff_alpha))))
+        grad.setColorAt(1.0, QColor(hc[0], hc[1], hc[2], 0))
+        self._halo_brush = QBrush(grad)
+
+    def _apply_theme_and_scale(self) -> None:
+        s = self._effective_scale()
+        palette = THEMES.get(self.cfg.theme, THEMES["dark"])
+
+        self._fill_color = QColor(*palette["fill"])
+        self._base_outline_rgba = palette["outline"]
+        self._base_fill_rgba = palette["fill"]
+        self._base_ripple_rgba = palette["ripple"]
+
+        sh = palette["shadow"]
+        self._shadow_pen = QPen(
+            QColor(*sh),
+            2.8 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        self._shadow_brush = QColor(sh[0], sh[1], sh[2], int(sh[3] * 0.7))
+
+        self._outline_pen = QPen(
+            QColor(*self._base_outline_rgba),
+            2.15 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        self._blur_outline_pen = QPen(
+            QColor(*self._base_outline_rgba),
+            2.6 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        self._blur_fill_color = QColor(*self._base_fill_rgba)
+        self._ripple_pen = QPen(
+            QColor(*self._base_ripple_rgba),
+            2.0 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        self._ripple_edge_pen = QPen(
+            QColor(12, 14, 20, 110),
+            max(1.0, 1.15 * min(s, 1.5)),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        self._spinner_track_pen = QPen(
+            QColor(*self._base_outline_rgba),
+            1.75 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        self._spinner_arc_pen = QPen(
+            QColor(*self._base_outline_rgba),
+            2.05 * s,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        self._rebuild_halo_cache()
+
+    def _resume_overlay_at(self, pos: QPoint) -> None:
+        self.physics.reset_trail(pos)
+        self._refresh_monitor_dpi(pos, force=True)
+        self._move_centered(pos, verify_alignment=True)
+        self.show()
+        ensure_window_topmost(int(self.winId()))
+        self.repaint()
+
+    # -----------------------------------------------------------------------
+    # Shared Actions (auto-saved immediately for Settings Window, Tray & CLI)
+    # -----------------------------------------------------------------------
+    def open_settings(self) -> None:
+        if self._settings_win is not None:
+            self._settings_win.show()
+            self._settings_win.raise_()
+            self._settings_win.activateWindow()
+            return
+        from .settings_window import SettingsWindow
+
+        win = SettingsWindow(self)
+        self._settings_win = win
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
+    def _on_settings_closed(self) -> None:
+        self._settings_win = None
+        if self._save_timer.isActive():
+            self._autosave()
+        QTimer.singleShot(250, self._gc_and_trim)
+
+    def _gc_and_trim(self) -> None:
+        gc.collect()
+        trim_working_set()
+
+    def set_live_param(
+        self, field_name: str, value: float, save_immediately: bool = False
+    ) -> None:
+        if not hasattr(self.cfg, field_name):
+            return
+        setattr(self.cfg, field_name, float(value))
+        self.cfg.clamp()
+        if field_name == "cursor_scale":
+            self._apply_theme_and_scale()
+            self.physics.rebuild_scale()
+            self.repaint()
+        elif field_name in ("halo_radius", "halo_opacity"):
+            self._rebuild_halo_cache()
+            self.repaint()
+        if save_immediately:
+            self._autosave()
+        else:
+            self.schedule_autosave(150)
+
+    def set_theme(self, theme: str) -> None:
+        if theme in THEMES:
+            self.cfg.theme = theme
+            self._apply_theme_and_scale()
+            self._autosave()
+            self.repaint()
+            self._notify_settings_ui()
+
+    def set_scale(self, scale: float) -> None:
+        self.cfg.cursor_scale = scale
+        self.cfg.clamp()
+        self._apply_theme_and_scale()
+        self.physics.rebuild_scale()
+        self._autosave()
+        self.repaint()
+        self._notify_settings_ui()
+
+    def set_forced_state(self, state: str) -> None:
+        self.cfg.forced_state = state
+        self._autosave()
+        self._notify_settings_ui()
+
+    def set_auto_hide(self, enabled: bool) -> None:
+        self.cfg.auto_hide = enabled
+        self._autosave()
+        if (
+            not enabled
+            and not self._paused
+            and not self._yield_native_cursor
+            and not self._yield_custom_cursor
+        ):
+            self._resume_overlay_at(QCursor.pos())
+        self._notify_settings_ui()
+
+    def set_presentation_mode(self, enabled: bool) -> None:
+        self.cfg.presentation_mode = bool(enabled)
+        self._rebuild_halo_cache()
+        self._autosave()
+        self.repaint()
+        self._notify_settings_ui()
+
+    def set_color_rgba(self, field_name: str, rgba: list[int]) -> None:
+        if field_name in ("left_ripple_rgba", "right_ripple_rgba", "halo_color_rgba"):
+            setattr(self.cfg, field_name, list(rgba))
+            self.cfg.clamp()
+            if field_name == "halo_color_rgba":
+                self._rebuild_halo_cache()
+            self._autosave()
+            self.repaint()
+            self._notify_settings_ui()
+
+    def set_dpi_scaling(
+        self, enabled: bool | None = None, mode: str | None = None
+    ) -> None:
+        if enabled is not None:
+            self.cfg.dpi_scaling = bool(enabled)
+        if mode is not None and mode in ("effective", "raw"):
+            self.cfg.dpi_mode = mode
+        self.cfg.clamp()
+        self._refresh_monitor_dpi(QCursor.pos(), force=True)
+        self._autosave()
+        self.repaint()
+        self._notify_settings_ui()
+
+    def set_toggle(self, field_name: str, enabled: bool) -> None:
+        if field_name == "auto_hide":
+            self.set_auto_hide(enabled)
+            return
+        if field_name == "presentation_mode":
+            self.set_presentation_mode(enabled)
+            return
+        if field_name == "dpi_scaling":
+            self.set_dpi_scaling(enabled=enabled)
+            return
+        if hasattr(self.cfg, field_name):
+            setattr(self.cfg, field_name, bool(enabled))
+            if field_name == "smart_custom_cursor" and not enabled and self._yield_custom_cursor:
+                self._yield_custom_cursor = False
+                if not self._paused and not self._yield_native_cursor:
+                    self._resume_overlay_at(QCursor.pos())
+            self._autosave()
+            self._notify_settings_ui()
+
+    def start_signature_learn(
+        self, kind: str, on_update=None, reply_on_finish: bool = False
+    ) -> tuple[bool, str]:
+        if kind not in ("grab", "grabbing"):
+            return False, "Usage: learn <grab|grabbing|list|clear>"
+        if self._paused:
+            return False, "Resume Fluid Cursor before learning browser cursor signatures."
+
+        duration = 3.0 if kind == "grab" else 4.0
+        _, _, _, init_h = self._cursor_mgr.poll_os_cursor_ex()
+        self._learn_session = {
+            "kind": kind,
+            "start": time.perf_counter(),
+            "duration": duration,
+            "last_sec": -1,
+            "init_h": init_h,
+            "on_update": on_update,
+            "reply_on_finish": reply_on_finish,
+        }
+        msg = (
+            f"Hover over a CSS 'grab' hand for {int(duration)}s…"
+            if kind == "grab"
+            else f"Hover & hold left-click on a draggable canvas for {int(duration)}s…"
+        )
+        if on_update is not None:
+            on_update("progress", msg)
+        return True, msg
+
+    def clear_learned_signatures(self) -> str:
+        self.cfg.learned_grab_hashes.clear()
+        self.cfg.learned_grabbing_hashes.clear()
+        self._sig_matcher.refresh_mappings([], [])
+        self._autosave()
+        self._notify_settings_ui()
+        return "Cleared all learned browser grab/grabbing signatures."
+
+    def list_learned_signatures(self) -> str:
+        g = self.cfg.learned_grab_hashes
+        gb = self.cfg.learned_grabbing_hashes
+        if not g and not gb:
+            return "No learned browser grab/grabbing signatures yet."
+        parts = []
+        parts.append(f"grab ({len(g)}): {', '.join(g) if g else 'none'}")
+        parts.append(f"grabbing ({len(gb)}): {', '.join(gb) if gb else 'none'}")
+        return " | ".join(parts)
+
+    def _finish_learn_session(self, ok: bool, msg: str) -> None:
+        sess = self._learn_session
+        self._learn_session = None
+        if sess is None:
+            return
+        cb = sess.get("on_update")
+        if cb is not None:
+            try:
+                cb("done" if ok else "error", msg)
+            except Exception:
+                pass
+        if sess.get("reply_on_finish"):
+            self._reply("ok" if ok else "warn", msg)
+        self._notify_settings_ui()
+
+    def _step_learn_session(
+        self, os_visible: bool, is_custom: bool, h_cursor: int, left_down: bool
+    ) -> None:
+        sess = self._learn_session
+        if sess is None:
+            return
+        now = time.perf_counter()
+        elapsed = now - sess["start"]
+        remaining = max(0.0, sess["duration"] - elapsed)
+        kind = sess["kind"]
+        sec_left = math.ceil(remaining)
+
+        if sec_left != sess["last_sec"] and remaining > 0.0:
+            sess["last_sec"] = sec_left
+            cb = sess.get("on_update")
+            if cb is not None:
+                hint = (
+                    f"Hover over CSS 'grab' area… {sec_left}s"
+                    if kind == "grab"
+                    else f"Hold left-click on draggable area… {sec_left}s"
+                )
+                try:
+                    cb("progress", hint)
+                except Exception:
+                    pass
+
+        early_grabbing = (
+            kind == "grabbing"
+            and elapsed >= 1.2
+            and left_down
+            and is_custom
+            and h_cursor != 0
+            and h_cursor != sess["init_h"]
+        )
+        if remaining > 0.0 and not early_grabbing:
+            return
+
+        if not os_visible or h_cursor == 0:
+            self._finish_learn_session(
+                False,
+                "No visible OS cursor was detected at capture time. Keep cursor visible over the browser.",
+            )
+            return
+
+        if self._cursor_mgr.is_system_cursor_handle(h_cursor) or not is_custom:
+            self._finish_learn_session(
+                False,
+                f"Detected a standard Windows cursor instead of a custom browser {kind} cursor.",
+            )
+            return
+
+        digest = self._sig_matcher.hash_cursor(h_cursor)
+        if digest is None:
+            self._finish_learn_session(
+                False,
+                "Cursor bitmap was blank (cursor: none) or unreadable. Hover over a visible hand cursor.",
+            )
+            return
+
+        target_list = (
+            self.cfg.learned_grab_hashes
+            if kind == "grab"
+            else self.cfg.learned_grabbing_hashes
+        )
+        if digest not in target_list:
+            target_list.append(digest)
+        self._sig_matcher.refresh_mappings(
+            self.cfg.learned_grab_hashes, self.cfg.learned_grabbing_hashes
+        )
+        self._autosave()
+        self._finish_learn_session(
+            True,
+            f"Learned {kind} signature '{digest}' ({len(target_list)} total).",
+        )
+
+    def apply_preset(self, preset: str) -> None:
+        if preset == "snappy":
+            self.cfg.stretchiness = 1.0
+            self.cfg.morph_speed = 1.15
+            self.cfg.threshold_speed = 220.0
+            self.cfg.blur_strength = 1.0
+        elif preset == "liquid":
+            self.cfg.stretchiness = 1.65
+            self.cfg.morph_speed = 0.85
+            self.cfg.threshold_speed = 165.0
+            self.cfg.blur_strength = 1.35
+        elif preset == "subtle":
+            self.cfg.stretchiness = 0.65
+            self.cfg.morph_speed = 1.3
+            self.cfg.threshold_speed = 310.0
+            self.cfg.blur_strength = 0.5
+        self._autosave()
+        self._notify_settings_ui()
+
+    def set_paused(self, paused: bool) -> None:
+        if paused and not self._paused:
+            self._paused = True
+            self._yield_custom_cursor = False
+            self._yield_native_cursor = False
+            if self._learn_session is not None:
+                self._finish_learn_session(False, "Capture cancelled because Fluid Cursor was paused.")
+            self.hide()
+            self._cursor_mgr.restore()
+        elif not paused and self._paused:
+            if self._cursor_mgr.hide():
+                self._paused = False
+                self._resume_overlay_at(QCursor.pos())
+        if self._tray is not None:
+            self._tray.refresh_icon()
+        self._notify_settings_ui()
+
+    def toggle_pause(self) -> bool:
+        self.set_paused(not self._paused)
+        return self._paused
+
+    def set_startup(self, mode: str) -> tuple[bool, str]:
+        if mode == "on":
+            self._autosave()
+            return enable_startup()
+        if mode == "off":
+            return disable_startup()
+        return True, get_startup_status()
+
+    def trigger_uiaccess(self) -> str:
+        band = get_window_band(int(self.winId()))
+        if has_uiaccess() and band == ZBID_UIACCESS:
+            return "Already running in UIAccess mode (above Alt+Tab)."
+        self._autosave()
+        self._cursor_mgr.restore()
+        if relaunch_as_admin(["--uiaccess"]):
+            if self._tray is not None:
+                self._tray.hide()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+            return ""
+        if not self._paused:
+            self._cursor_mgr.hide()
+        return "Admin elevation cancelled; continuing in standard mode."
+
+    def save_config(self) -> bool:
+        return self.cfg.save()
+
+    def reset_config(self) -> None:
+        defaults = CursorConfig()
+        for field in defaults.__dataclass_fields__:
+            val = getattr(defaults, field)
+            setattr(self.cfg, field, list(val) if isinstance(val, list) else val)
+        self._sig_matcher.refresh_mappings(
+            self.cfg.learned_grab_hashes, self.cfg.learned_grabbing_hashes
+        )
+        self._refresh_monitor_dpi(QCursor.pos(), force=True)
+        self._apply_theme_and_scale()
+        self.physics.rebuild_scale()
+        self._autosave()
+        self.repaint()
+        self._notify_settings_ui()
+
+    def manage_ignore(self, action: str, pattern: str = "") -> str:
+        pat = pattern.strip().lower()
+        if action == "add":
+            if not pat:
+                return "Usage: ignore add <site-or-app-name>"
+            if pat not in self.cfg.ignore_apps:
+                self.cfg.ignore_apps.append(pat)
+                self._autosave()
+                self._notify_settings_ui()
+            return f"Added '{pat}' to ignore list ({len(self.cfg.ignore_apps)} total)."
+        if action == "remove":
+            if pat in self.cfg.ignore_apps:
+                self.cfg.ignore_apps.remove(pat)
+                self._autosave()
+                self._notify_settings_ui()
+                return f"Removed '{pat}' from ignore list."
+            return f"'{pat}' was not in the ignore list."
+        if action == "clear":
+            self.cfg.ignore_apps.clear()
+            self._autosave()
+            self._notify_settings_ui()
+            return "Cleared ignore list."
+        if not self.cfg.ignore_apps:
+            return "Ignore list is empty. Add one with: ignore add <site-or-app>"
+        return "Ignored apps/sites: " + ", ".join(self.cfg.ignore_apps)
+
+    def get_status_dict(self) -> dict:
+        band = get_window_band(int(self.winId()))
+        return {
+            "paused": self._paused,
+            "uiaccess": has_uiaccess() and band == ZBID_UIACCESS,
+            "band": band,
+            "startup": get_startup_status(),
+            "active_state": self.physics.active_state,
+            "forced_state": self.cfg.forced_state,
+            "theme": self.cfg.theme,
+            "stretchiness": self.cfg.stretchiness,
+            "morph_speed": self.cfg.morph_speed,
+            "threshold_speed": self.cfg.threshold_speed,
+            "cursor_scale": self.cfg.cursor_scale,
+            "blur_strength": self.cfg.blur_strength,
+            "smart_custom_cursor": self.cfg.smart_custom_cursor,
+            "auto_state": self.cfg.auto_state,
+            "click_squish": self.cfg.click_squish,
+            "click_ripple": self.cfg.click_ripple,
+            "auto_hide": self.cfg.auto_hide,
+            "presentation_mode": self.cfg.presentation_mode,
+            "halo_radius": self.cfg.halo_radius,
+            "halo_opacity": self.cfg.halo_opacity,
+            "learn_browser_grab": self.cfg.learn_browser_grab,
+            "learned_grab_count": len(self.cfg.learned_grab_hashes),
+            "learned_grabbing_count": len(self.cfg.learned_grabbing_hashes),
+            "dpi_scaling": self.cfg.dpi_scaling,
+            "dpi_mode": self.cfg.dpi_mode,
+            "monitor_dpi": self._current_dpi_x,
+            "qt_dpr": self._current_qt_dpr,
+            "dpi_factor": self.physics.dpi_factor,
+            "refresh_hz": self._current_refresh_hz,
+            "ignore_apps": list(self.cfg.ignore_apps),
+            "yielding_custom": self._yield_custom_cursor,
+            "config_path": str(CONFIG_PATH),
+        }
+
+    # -----------------------------------------------------------------------
+    # Qt Lifecycle & Main Loop
+    # -----------------------------------------------------------------------
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        hwnd = int(self.winId())
+        apply_click_through_style(hwnd)
+        ensure_window_topmost(hwnd)
+
+    def _process_commands(self) -> None:
+        while True:
+            try:
+                cmd, val = self._cmd_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if cmd == "stretch":
+                self.cfg.stretchiness = val
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                self._reply("ok", f"stretch = {self.cfg.stretchiness:g} (saved)")
+            elif cmd == "snap":
+                self.cfg.morph_speed = val
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                self._reply("ok", f"snap = {self.cfg.morph_speed:g} (saved)")
+            elif cmd == "thresh":
+                self.cfg.threshold_speed = val
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                self._reply("ok", f"thresh = {self.cfg.threshold_speed:g} px/s (saved)")
+            elif cmd == "blur":
+                self.cfg.blur_strength = val
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                self._reply("ok", f"blur = {self.cfg.blur_strength:g} (saved)")
+            elif cmd == "size":
+                self.set_scale(val)
+                self._reply("ok", f"size = {self.cfg.cursor_scale:g} (saved)")
+            elif cmd == "theme":
+                self.set_theme(val)
+                self._reply("ok", f"theme = {val} (saved)")
+            elif cmd == "preset":
+                self.apply_preset(val)
+                self._reply("ok", f"Applied '{val}' preset (saved).")
+            elif cmd == "state":
+                self.set_forced_state(val)
+                self._reply("ok", f"state mode = {val} (saved)")
+            elif cmd == "autostate":
+                self.set_toggle("auto_state", val)
+                self._reply("ok", f"autostate = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "smartcustom":
+                self.set_toggle("smart_custom_cursor", val)
+                self._reply("ok", f"smartcustom = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "autohide":
+                self.set_auto_hide(val)
+                self._reply("ok", f"autohide = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "squish":
+                self.set_toggle("click_squish", val)
+                self._reply("ok", f"squish = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "ripple":
+                self.set_toggle("click_ripple", val)
+                self._reply("ok", f"ripple = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "present":
+                self.set_presentation_mode(val)
+                self._reply("ok", f"presentation mode = {'ON' if val else 'OFF'} (saved)")
+            elif cmd == "halorad":
+                self.set_live_param("halo_radius", val, save_immediately=True)
+                self._notify_settings_ui()
+                self._reply("ok", f"halo radius = {self.cfg.halo_radius:g} px (saved)")
+            elif cmd == "haloalpha":
+                self.set_live_param("halo_opacity", val, save_immediately=True)
+                self._notify_settings_ui()
+                self._reply("ok", f"halo opacity = {self.cfg.halo_opacity:.2f} (saved)")
+            elif cmd == "learn":
+                sub = val
+                if sub == "list":
+                    self._reply("info", self.list_learned_signatures())
+                elif sub == "clear":
+                    self._reply("ok", self.clear_learned_signatures())
+                else:
+                    ok, msg = self.start_signature_learn(sub, reply_on_finish=True)
+                    if not ok:
+                        self._reply("warn", msg)
+                    else:
+                        self._reply("info", msg)
+            elif cmd == "dpiscale":
+                arg = val
+                if arg in ("effective", "raw"):
+                    self.set_dpi_scaling(enabled=True, mode=arg)
+                    self._reply("ok", f"DPI scaling ON (mode={arg}, saved)")
+                else:
+                    self.set_dpi_scaling(enabled=bool(arg))
+                    self._reply("ok", f"DPI scaling = {'ON' if arg else 'OFF'} (saved)")
+            elif cmd == "settings":
+                self.open_settings()
+                self._reply("ok", "Opened Settings Window.")
+            elif cmd == "ignore":
+                action, pat = val
+                self._reply("info", self.manage_ignore(action, pat))
+            elif cmd == "save":
+                ok = self.save_config()
+                self._reply(
+                    "ok" if ok else "warn",
+                    f"Config saved to {CONFIG_PATH}" if ok else "Failed to write config file.",
+                )
+            elif cmd == "reset":
+                self.reset_config()
+                self._reply("ok", "Reset to defaults (saved).")
+            elif cmd == "startup":
+                ok, msg = self.set_startup(val)
+                self._reply("ok" if ok else "warn", msg)
+            elif cmd == "uiaccess":
+                msg = self.trigger_uiaccess()
+                if msg:
+                    self._reply("warn", msg)
+            elif cmd == "pause":
+                self.set_paused(True)
+                self._reply("warn", "Paused (Windows cursor restored).")
+            elif cmd == "resume":
+                self.set_paused(False)
+                self._reply("ok", "Resumed Fluid Cursor.")
+            elif cmd == "toggle":
+                now_paused = self.toggle_pause()
+                self._reply(
+                    "warn" if now_paused else "ok",
+                    "Paused (Windows cursor restored)." if now_paused else "Resumed Fluid Cursor.",
+                )
+            elif cmd == "status":
+                self._reply("status", self.get_status_dict())
+            elif cmd == "states":
+                self._reply("states", list_states())
+            elif cmd == "quit":
+                if self._save_timer.isActive():
+                    self._autosave()
+                if self._settings_win is not None:
+                    try:
+                        self._settings_win.hide()
+                    except Exception:
+                        pass
+                if self._tray is not None:
+                    self._tray.hide()
+                app = QApplication.instance()
+                if app is not None:
+                    app.quit()
+
+    def _fail_safe_abort(self) -> None:
+        self._timer.stop()
+        self._cursor_mgr.restore()
+        traceback.print_exc()
+        if self._tray is not None:
+            self._tray.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _safe_tick(self) -> None:
+        try:
+            self._process_commands()
+            if self._paused:
+                return
+
+            hwnd = int(self.winId())
+            pos = QCursor.pos()
+            self._frame_count += 1
+
+            # 1. Native-cursor yield (higher-band OS window without UIAccess OR ignored app/site)
+            if self._frame_count % 5 == 0:
+                obstructed = is_higher_band_obstructing(hwnd, pos.x(), pos.y())
+                ignored = (
+                    not obstructed
+                    and bool(self.cfg.ignore_apps)
+                    and matches_ignored_window(
+                        hwnd, pos.x(), pos.y(), self.cfg.ignore_apps
+                    )
+                )
+                should_yield_native = obstructed or ignored
+                if should_yield_native and not self._yield_native_cursor:
+                    self._yield_native_cursor = True
+                    self._yield_custom_cursor = False
+                    self.hide()
+                    self._cursor_mgr.restore()
+                    return
+                elif not should_yield_native and self._yield_native_cursor:
+                    self._yield_native_cursor = False
+                    if self._cursor_mgr.hide():
+                        self._resume_overlay_at(pos)
+
+            if self._yield_native_cursor:
+                return
+
+            # 2. Poll OS cursor visibility, standard state, and custom website/app HCURSOR
+            os_visible, os_state, is_custom, h_cursor = self._cursor_mgr.poll_os_cursor_ex()
+            left_down, right_down = get_mouse_buttons()
+
+            if self._learn_session is not None:
+                self._step_learn_session(os_visible, is_custom, h_cursor, left_down)
+
+            # 2b. Check learned browser grab/grabbing bitmap signatures before smart yield
+            if is_custom and self.cfg.learn_browser_grab and h_cursor:
+                _, mapped_state = self._sig_matcher.classify(h_cursor)
+                if mapped_state in ("grab", "grabbing"):
+                    os_state = mapped_state
+                    is_custom = False
+
+            if self.cfg.auto_hide:
+                if not os_visible and self._os_visible:
+                    self._os_visible = False
+                    self.hide()
+                    return
+                elif os_visible and not self._os_visible:
+                    self._os_visible = True
+                    if not (self.cfg.smart_custom_cursor and is_custom):
+                        self._resume_overlay_at(pos)
+                elif not os_visible:
+                    return
+
+            # 3. Smart custom-cursor yield
+            want_custom_yield = self.cfg.smart_custom_cursor and is_custom
+            if want_custom_yield and not self._yield_custom_cursor:
+                self._yield_custom_cursor = True
+                self.hide()
+                return
+            elif not want_custom_yield and self._yield_custom_cursor:
+                self._yield_custom_cursor = False
+                self._resume_overlay_at(pos)
+
+            if self._yield_custom_cursor:
+                return
+
+            # 4. Monitor DPI check (cheap HMONITOR check when moved or every 15 ticks)
+            moved_since = pos != self.physics.last_pos
+            if moved_since or (self._frame_count % 15 == 0):
+                self._refresh_monitor_dpi(pos)
+
+            # 5. Keep overlay topmost across focus changes
+            fg = get_foreground_hwnd()
+            if fg != self._last_fg_hwnd:
+                self._last_fg_hwnd = fg
+                ensure_window_topmost(hwnd)
+            elif self._frame_count % 45 == 0:
+                ensure_window_topmost(hwnd)
+
+            moved, needs_repaint = self.physics.step(
+                pos, os_state, left_down, right_down
+            )
+            if self.physics.consume_dpi_settled():
+                self._apply_theme_and_scale()
+            if moved:
+                self._move_centered(pos)
+            if needs_repaint:
+                self.repaint()
+
+            # Adaptive idle throttle: drop to 16 ms (~60 Hz) when stationary on high-Hz monitors,
+            # waking instantly back to full monitor Hz on the first move or animation tick.
+            if moved or needs_repaint or self._learn_session is not None:
+                self._idle_ticks = 0
+                if self._in_idle_throttle:
+                    self._in_idle_throttle = False
+                    self._timer.setInterval(self._timer_interval_ms)
+            else:
+                self._idle_ticks += 1
+                if (
+                    not self._in_idle_throttle
+                    and self._idle_ticks >= 45
+                    and self._timer_interval_ms < 16
+                ):
+                    self._in_idle_throttle = True
+                    self._timer.setInterval(16)
+        except Exception:
+            self._fail_safe_abort()
+
+    def paintEvent(self, event) -> None:
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.translate(self.CANVAS_HALF, self.CANVAS_HALF)
+
+            s = self._effective_scale()
+
+            # 1. Soft Presentation Mode radial halo (pre-cached QRadialGradient)
+            if self.physics.halo_fade > 0.01 and self._halo_brush is not None and self._halo_radius_px > 1.0:
+                painter.save()
+                painter.setOpacity(self.physics.halo_fade)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self._halo_brush)
+                painter.drawEllipse(
+                    QPointF(0.0, 0.0), self._halo_radius_px, self._halo_radius_px
+                )
+                painter.restore()
+
+            # 2. Expanding left/right click ripples (clamped safely inside CANVAS_HALF)
+            for r in self.physics.ripples:
+                eased = 1.0 - (1.0 - r.progress) ** 2.2
+                base_r = (5.0 + 21.0 * eased) if self.cfg.presentation_mode else (4.0 + 18.0 * eased)
+                radius = min(float(self.CANVAS_HALF - 6), base_r * s)
+                cr, cg, cb, ca = r.color_rgba
+                alpha = int(ca * (1.0 - r.progress))
+                if alpha > 2:
+                    luma = 0.299 * cr + 0.587 * cg + 0.114 * cb
+                    if luma > 165.0:
+                        edge_r = min(float(self.CANVAS_HALF - 4), radius + 1.05 * min(s, 1.5))
+                        self._ripple_edge_pen.setColor(
+                            QColor(12, 14, 20, int(alpha * 0.48))
+                        )
+                        painter.setPen(self._ripple_edge_pen)
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawEllipse(QPointF(0.0, 0.0), edge_r, edge_r)
+
+                    self._ripple_pen.setWidthF(max(1.4, (2.2 if self.cfg.presentation_mode else 1.8) * s))
+                    self._ripple_pen.setColor(QColor(cr, cg, cb, alpha))
+                    painter.setPen(self._ripple_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(QPointF(0.0, 0.0), radius, radius)
+
+            morphed_points, local_nodes = self.physics.compute_render_points()
+            path = closed_catmull_rom_path(morphed_points)
+
+            blur_amt = self.physics.blur_amt
+            if blur_amt > 0.015:
+                blur_reach = min(24.0, (11.5 * blur_amt) * s)
+                steps = 6
+                tail_ref = local_nodes[min(3, len(local_nodes) - 1)]
+                ref_len = math.hypot(tail_ref.x(), tail_ref.y())
+                if ref_len > 1.5:
+                    bx, by = tail_ref.x() / ref_len, tail_ref.y() / ref_len
+                else:
+                    bx, by = -self.physics.dir_x, -self.physics.dir_y
+
+                intensity = min(1.0, blur_amt)
+                or_, og, ob, _ = self._base_outline_rgba
+                fr, fg, fb, _ = self._base_fill_rgba
+                for step_i in range(steps, 0, -1):
+                    frac = step_i / steps
+                    dist = blur_reach * frac
+                    alpha = int(round(56.0 * intensity * ((1.0 - frac * 0.78) ** 1.5)))
+                    if alpha <= 2:
+                        continue
+                    self._blur_outline_pen.setColor(QColor(or_, og, ob, alpha))
+                    self._blur_fill_color.setRgb(fr, fg, fb, alpha)
+                    painter.save()
+                    painter.translate(bx * dist, by * dist)
+                    painter.setPen(self._blur_outline_pen)
+                    painter.setBrush(self._blur_fill_color)
+                    painter.drawPath(path)
+                    painter.restore()
+
+            painter.save()
+            painter.translate(0.55 * s, 1.2 * s)
+            painter.setPen(self._shadow_pen)
+            painter.setBrush(self._shadow_brush)
+            painter.drawPath(path)
+            painter.restore()
+
+            or_, og, ob, oa = self._base_outline_rgba
+            main_oa = max(180, oa - int(min(32.0, blur_amt * 18.0)))
+            self._outline_pen.setColor(QColor(or_, og, ob, main_oa))
+            painter.setPen(self._outline_pen)
+            painter.setBrush(self._fill_color)
+            painter.drawPath(path)
+            # 5. Crisp rotating spinner overlay for 'wait' and 'progress' states
+            st = self.physics.active_state
+            if st in ("wait", "progress") and self.physics.blob_morph < 0.75:
+                fade = max(0.0, 1.0 - self.physics.blob_morph * 1.4)
+                t = time.perf_counter()
+                # Clockwise rotation with elastic breathing arc sweep (90° -> 185°)
+                start_deg = -(t * 360.0) % 360.0
+                span_deg = -(90.0 + 95.0 * (0.5 + 0.5 * math.sin(t * 3.6)))
+
+                if st == "wait":
+                    cx, cy = 0.0, 0.0
+                    rad = 4.6 * s * self.physics.squish_scale
+                    arc_w = 2.1 * s
+                else:
+                    # Mini spinner badge tucked neatly beside the arrow wing
+                    cx, cy = 12.2 * s, 14.8 * s
+                    badge_r = 5.1 * s
+                    rad = 2.75 * s
+                    arc_w = 1.65 * s
+                    self._spinner_track_pen.setWidthF(1.5 * s)
+                    self._spinner_track_pen.setColor(QColor(or_, og, ob, int(245 * fade)))
+                    painter.setPen(self._spinner_track_pen)
+                    painter.setBrush(
+                        QColor(
+                            self._base_fill_rgba[0],
+                            self._base_fill_rgba[1],
+                            self._base_fill_rgba[2],
+                            int(255 * fade),
+                        )
+                    )
+                    painter.drawEllipse(QPointF(cx, cy), badge_r, badge_r)
+
+                rect = QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0)
+                self._spinner_track_pen.setWidthF(arc_w * 0.85)
+                self._spinner_track_pen.setColor(QColor(or_, og, ob, int(55 * fade)))
+                painter.setPen(self._spinner_track_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(rect)
+
+                self._spinner_arc_pen.setWidthF(arc_w)
+                self._spinner_arc_pen.setColor(QColor(or_, og, ob, int(255 * fade)))
+                painter.setPen(self._spinner_arc_pen)
+                painter.drawArc(rect, int(start_deg * 16), int(span_deg * 16))
+
+        except Exception:
+            self._fail_safe_abort()

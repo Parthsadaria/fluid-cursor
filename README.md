@@ -7,8 +7,8 @@
     <img src="https://img.shields.io/badge/Download-v1.0.0-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%26%2011%20(64--bit)-111318?style=for-the-badge" alt="Windows 10 & 11" />
-  <img src="https://img.shields.io/badge/Target%20FPS-Matches%20Screen%20Hz-00C97E?style=for-the-badge" alt="Matches Screen Hz" />
-  <img src="https://img.shields.io/badge/Price-Free-FFD000?style=for-the-badge" alt="Free" />
+  <img src="https://img.shields.io/badge/License-MIT-00C97E?style=for-the-badge" alt="MIT License" />
+  <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-FFD000?style=for-the-badge" alt="Free and Open Source" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   <a href="#download--setup">Download</a> ·
   <a href="#what-it-looks-like">Screenshots</a> ·
   <a href="#whats-inside">Features</a> ·
-  <a href="#performance">FPS &amp; Performance</a> ·
+  <a href="#run-from-source">Run from Source</a> ·
   <a href="#coming-soon">Upcoming</a> ·
   <a href="docs/getting-started.md">Docs</a>
 </p>
@@ -31,10 +31,10 @@
 
 Windows has had basically the same stiff pointer forever. **Fluid Cursor** swaps it out for a soft, rounded cursor that actually moves like something alive — without getting in the way of games, slowing down your PC, or disappearing if something goes wrong.
 
-- **Free** to download and use on Windows 10 & 11 (64-bit)
+- **Free & open source** (MIT License) for Windows 10 & 11 (64-bit)
 - **No installer needed** — unzip and double-click `FluidCursor.exe`
 - **Easy panic button** — press **`Ctrl + Alt + Q`** anytime to get your normal mouse back instantly
-- **Closed source** — this repo hosts the releases, website, and docs
+- **Lightweight** — sleeps when your mouse isn't moving
 
 ---
 
@@ -54,7 +54,7 @@ It's one single shape that bends and melts as you speed up — never a choppy im
 </p>
 
 ### All 13 built-in shapes
-Links, dragging hands, typing bars, resize arrows, loading spinners — every common Windows pointer gets the same soft rounded look.
+Links, dragging hands, typing bars, resize arrows, loading spinner, and working arrow + mini spinner — every common Windows pointer gets the same soft rounded look.
 
 <p align="center">
   <img src="docs/assets/shapes.png" alt="All 13 Fluid Cursor shapes" width="100%" />
@@ -105,23 +105,23 @@ That's it. You'll see a small dart icon in your Windows system tray.
 
 ---
 
-## Performance
+## Run from Source
 
-The overlay matches your monitor's refresh rate automatically (`16 ms` at 60 Hz, `8 ms` at 120 Hz, `7 ms` at 144 Hz, capped at `4 ms` / 250 FPS). When your mouse sits still, it draws **0 frames** and eases polling to 60 Hz until you move again.
+Want to tweak it or build the `.exe` yourself?
 
-<p align="center">
-  <img src="docs/assets/benchmark.png" alt="Measured frame cost on 144 Hz display" width="100%" />
-</p>
+```powershell
+git clone https://github.com/Parthsadaria/fluid-cursor.git
+cd fluid-cursor
+pip install -r requirements.txt
+python run.py
+```
 
-| Monitor | Target Rate | Behavior |
-| --- | --- | --- |
-| 60 Hz | ~62.5 FPS | Full refresh rate |
-| 120 Hz | ~125 FPS | Full refresh rate |
-| 144 Hz | ~142.9 FPS | Tested on `B156HAN15.H` (1.70 ms slow / 4.93 ms heavy flick) |
-| 240 Hz+ | 250 FPS cap | Full silky responsiveness |
-| Stationary / Idle | **0 repaints** | Drops polling to 60 Hz after ~0.35 s, wakes on first move |
+Build the Windows `.exe` (requires `pyinstaller`):
 
-*Bundle size:* **~22 MB zipped** (~55 MB unzipped).
+```powershell
+pip install pyinstaller
+python build_exe.py
+```
 
 ---
 
@@ -139,7 +139,7 @@ Here's what's planned for future updates — see the full **[Roadmap](docs/roadm
 | 💡 Exploring | **Portable `.exe` & installer option** — one-click setup with shortcuts |
 | 💡 Exploring | **Keystroke bubble overlay** — handy companion for recording tutorials |
 
-Have an idea? Drop it in **[Issues](https://github.com/Parthsadaria/fluid-cursor/issues)**!
+Have an idea or want to contribute? Open an issue or PR in **[Issues](https://github.com/Parthsadaria/fluid-cursor/issues)**!
 
 ---
 
@@ -154,8 +154,8 @@ Have an idea? Drop it in **[Issues](https://github.com/Parthsadaria/fluid-cursor
 
 ---
 
-## License & Notes
+## License
 
-Fluid Cursor is **freeware (closed source)** — free to download and use personally on Windows 10 & 11. Please don't redistribute modified binaries without permission.
+Open source under the **[MIT License](LICENSE)**.
 
 Built by **[Parth Sadaria](https://github.com/Parthsadaria)**.
