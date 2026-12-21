@@ -1,0 +1,16 @@
+name: Feature Idea
+description: Suggest something cool to add to Fluid Cursor
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's the idea?
+      description: Explain it simply — what would make Fluid Cursor even cooler or easier to use?
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Any extra details or examples? (optional)
