@@ -13,15 +13,19 @@ from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 from .cli import start_cmd_loop
 from .config import THEMES, CursorConfig
+from .diagnostics import log_event
 from .overlay import FluidCursorOverlay
 from .startup import disable_startup, enable_startup, get_startup_status
+from .system_events import SystemEventListener
 from .tray import FluidCursorTray
 from .uiaccess import ensure_uiaccess_or_relaunch, has_uiaccess, is_admin, relaunch_as_admin
 from .win32_safety import (
     SafeSystemCursorManager,
+    SingleInstanceGuard,
     begin_high_res_timer,
     end_high_res_timer,
     restore_system_cursors,
+    signal_existing_instance,
     trim_working_set,
 )
 
@@ -59,6 +63,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--uiaccess", action="store_true", help="Elevate to ZBID_UIACCESS (above Alt+Tab)")
     p.add_argument("--background", action="store_true", help="Run silently in tray without CMD prompt")
     p.add_argument("--no-tray", action="store_true", help="Disable Windows system tray icon")
+    p.add_argument("--welcome", action="store_true", help="Open first-run welcome screen")
     p.add_argument("--startup", choices=["on", "off", "status"], help="Configure Windows startup and exit")
     p.add_argument("--stretch", type=float, help="Tail stretch (0.2-2.5)")
     p.add_argument("--snap", type=float, help="Morph speed (0.3-2.5)")
@@ -112,11 +117,22 @@ def main() -> None:
                 if relaunch_as_admin(["--uiaccess"]):
                     return
 
-    _stop_running_instance()
+    # Single-instance mutex: second normal launch opens Settings instead of killing cursor
+    instance_guard = None
+    if not args._uiaccess_child and not args.uiaccess:
+        instance_guard = SingleInstanceGuard()
+        if instance_guard.already_running:
+            signal_existing_instance()
+            instance_guard.close()
+            return
+    else:
+        _stop_running_instance()
+
     try:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     except OSError:
         pass
+    log_event(f"Starting Fluid Cursor (uiaccess={has_uiaccess()}, frozen={bool(getattr(sys, 'frozen', False))}).")
 
     cfg = CursorConfig.load()
     overrides_applied = False
@@ -149,8 +165,18 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
 
     tray: FluidCursorTray | None = None
+    cmd_queue: queue.SimpleQueue = queue.SimpleQueue()
+    reply_queue: queue.SimpleQueue = queue.SimpleQueue()
+
+    overlay = FluidCursorOverlay(cfg, cursor_mgr, cmd_queue, reply_queue)
+    event_listener = SystemEventListener(overlay)
+    app.installNativeEventFilter(event_listener)
+    overlay.attach_system_hooks(instance_guard=instance_guard, event_listener=event_listener)
 
     def _cleanup_all() -> None:
+        overlay.cleanup_hooks()
+        if instance_guard is not None:
+            instance_guard.close()
         if tray is not None:
             try:
                 tray.hide()
@@ -175,10 +201,6 @@ def main() -> None:
     app.aboutToQuit.connect(_cleanup_all)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
 
-    cmd_queue: queue.SimpleQueue = queue.SimpleQueue()
-    reply_queue: queue.SimpleQueue = queue.SimpleQueue()
-    overlay = FluidCursorOverlay(cfg, cursor_mgr, cmd_queue, reply_queue)
-
     if not args.no_tray and QSystemTrayIcon.isSystemTrayAvailable():
         tray = FluidCursorTray(overlay)
         overlay.attach_tray(tray)
@@ -191,9 +213,12 @@ def main() -> None:
             return
 
         overlay.show()
+        event_listener.attach(int(overlay.winId()))
         QTimer.singleShot(450, lambda: (gc.collect(), trim_working_set()))
         if cfg.check_updates:
             QTimer.singleShot(4000, lambda: overlay.check_for_updates(manual=False))
+        if args.welcome or not cfg.first_run_done:
+            QTimer.singleShot(350, lambda: overlay.open_settings(tab="welcome"))
 
         interactive = (
             not args.background

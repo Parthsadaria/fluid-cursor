@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from .config import CONFIG_PATH, THEMES, CursorConfig
 from .cursor_signatures import CursorSignatureMatcher
+from .diagnostics import build_diagnostics_report, log_event
 from .geometry import closed_catmull_rom_path
 from .physics import FluidPhysicsEngine
 from .startup import disable_startup, enable_startup, get_startup_status
@@ -18,6 +19,7 @@ from .states import list_states
 from .uiaccess import has_uiaccess, relaunch_as_admin
 from .win32_safety import (
     ZBID_UIACCESS,
+    HeartbeatWriter,
     SafeSystemCursorManager,
     apply_click_through_style,
     ensure_window_topmost,
@@ -26,10 +28,26 @@ from .win32_safety import (
     get_monitor_handle_at,
     get_mouse_buttons,
     get_window_band,
+    get_windows_accessibility_prefs,
+    hide_window_hard,
+    is_battery_saver_on,
+    is_exclusive_fullscreen,
     is_higher_band_obstructing,
+    is_pause_hotkey_down,
+    is_remote_session,
+    is_shell_flyout_foreground,
+    match_app_rule,
     matches_ignored_window,
     trim_working_set,
 )
+
+APP_PROFILE_OVERRIDES: dict[str, dict[str, float | bool]] = {
+    "still": {"stretchiness": 0.2, "morph_speed": 2.4, "threshold_speed": 9999.0, "blur_strength": 0.0},
+    "snappy": {"stretchiness": 1.0, "morph_speed": 1.15, "threshold_speed": 220.0, "blur_strength": 1.0},
+    "liquid": {"stretchiness": 1.65, "morph_speed": 0.85, "threshold_speed": 165.0, "blur_strength": 1.35},
+    "subtle": {"stretchiness": 0.65, "morph_speed": 1.3, "threshold_speed": 310.0, "blur_strength": 0.5},
+    "spotlight": {"presentation_mode": True},
+}
 
 
 class FluidCursorOverlay(QWidget):
@@ -50,13 +68,23 @@ class FluidCursorOverlay(QWidget):
         self._tray = None
         self._settings_win = None
         self._web_settings = None
+        self._instance_guard = None
+        self._event_listener = None
+        self._heartbeat = HeartbeatWriter()
 
         self._paused = False
+        self._system_suspended = False
         self._os_visible = True
         self._yield_custom_cursor = False
         self._yield_native_cursor = False
+        self._yield_remote_or_fs = False
+        self._active_app_rule: dict[str, str] | None = None
         self._last_fg_hwnd = 0
         self._frame_count = 0
+        self._pause_hotkey_was_down = False
+        self._battery_saver = is_battery_saver_on()
+        self._remote_session = is_remote_session()
+        self._a11y_animations, self._a11y_size_mul = get_windows_accessibility_prefs()
 
         self._sig_matcher = CursorSignatureMatcher()
         self._sig_matcher.refresh_mappings(
@@ -132,6 +160,92 @@ class FluidCursorOverlay(QWidget):
     def attach_tray(self, tray) -> None:
         self._tray = tray
 
+    def attach_system_hooks(self, instance_guard=None, event_listener=None) -> None:
+        self._instance_guard = instance_guard
+        self._event_listener = event_listener
+
+    def _hard_hide_overlay(self) -> None:
+        self.hide()
+        hide_window_hard(int(self.winId()))
+
+    def wake_from_raw_input(self) -> None:
+        if self._paused or self._system_suspended:
+            return
+        self._idle_ticks = 0
+        if self._in_idle_throttle:
+            self._in_idle_throttle = False
+            self._timer.setInterval(self._active_timer_interval())
+
+    def _active_timer_interval(self) -> int:
+        if self._battery_saver:
+            return max(16, self._timer_interval_ms)
+        return self._timer_interval_ms
+
+    def on_system_suspend(self, reason: str = "") -> None:
+        if self._system_suspended:
+            return
+        self._system_suspended = True
+        self._heartbeat.beat(suspended=True)
+        self._hard_hide_overlay()
+        self._cursor_mgr.restore()
+        log_event(f"System suspend ({reason}); cursor restored.")
+
+    def on_system_resume(self, reason: str = "") -> None:
+        self._system_suspended = False
+        self._remote_session = is_remote_session()
+        self._battery_saver = is_battery_saver_on()
+        self._heartbeat.beat(suspended=False)
+        if not self._paused and not self._remote_session:
+            if self._cursor_mgr.hide():
+                self._resume_overlay_at(QCursor.pos())
+        log_event(f"System resume ({reason}); remote={self._remote_session}.")
+
+    def on_display_change(self) -> None:
+        self._refresh_monitor_dpi(QCursor.pos(), force=True, immediate=True)
+        self._apply_theme_and_scale()
+        self.physics.rebuild_scale()
+        log_event("Display change detected; DPI refreshed.")
+
+    def on_setting_change(self) -> None:
+        self._a11y_animations, self._a11y_size_mul = get_windows_accessibility_prefs()
+        self._apply_theme_and_scale()
+        self.physics.rebuild_scale()
+        self._notify_settings_ui()
+
+    def on_desktop_switch(self) -> None:
+        # UAC / Secure Desktop switch: restore cleanly and schedule safe re-check on return
+        if not self._paused:
+            self._cursor_mgr.restore()
+            self._hard_hide_overlay()
+            QTimer.singleShot(450, self._reapply_after_desktop_switch)
+
+    def _reapply_after_desktop_switch(self) -> None:
+        if self._paused or self._system_suspended or self._remote_session:
+            return
+        if not self._yield_native_cursor and not self._yield_custom_cursor and not self._yield_remote_or_fs:
+            if self._cursor_mgr.hide():
+                self._resume_overlay_at(QCursor.pos())
+
+    def on_session_ending(self, ending: bool) -> None:
+        self._heartbeat.beat(suspended=True)
+        self._autosave()
+        self._hard_hide_overlay()
+        self._cursor_mgr.restore()
+        log_event(f"Session ending (commit={ending}); cursor restored.")
+
+    def copy_diagnostics(self) -> str:
+        report = build_diagnostics_report(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.clipboard().setText(report)
+        log_event("Diagnostics report copied to clipboard.")
+        return report
+
+    def cleanup_hooks(self) -> None:
+        if self._event_listener is not None:
+            self._event_listener.detach()
+        self._heartbeat.close()
+
     def _reply(self, kind: str, payload) -> None:
         if self._reply_queue is not None:
             self._reply_queue.put((kind, payload))
@@ -151,7 +265,8 @@ class FluidCursorOverlay(QWidget):
                 pass
 
     def _effective_scale(self) -> float:
-        return self.cfg.cursor_scale * self.physics.dpi_factor
+        a11y = self._a11y_size_mul if self.cfg.respect_windows_a11y else 1.0
+        return self.cfg.cursor_scale * self.physics.dpi_factor * a11y
 
     def _on_screens_changed(self) -> None:
         self._refresh_monitor_dpi(QCursor.pos(), force=True)
@@ -370,13 +485,27 @@ class FluidCursorOverlay(QWidget):
                 if self._web_settings is not None:
                     self._web_settings.set_learn_message("")
             elif act == "ignore_add":
-                self.manage_ignore("add", str(val or ""))
+                self.manage_app_rule("add", str(val or ""), "ignore")
             elif act == "ignore_remove":
-                self.manage_ignore("remove", str(val or ""))
+                self.manage_app_rule("remove", str(val or ""))
+            elif act == "rule_add":
+                if isinstance(val, dict):
+                    self.manage_app_rule("add", str(val.get("pattern") or ""), str(val.get("profile") or "ignore"))
+            elif act == "rule_remove":
+                self.manage_app_rule("remove", str(val or ""))
+            elif act == "rule_cycle":
+                self.cycle_app_rule_profile(str(val or ""))
+            elif act == "complete_welcome":
+                if isinstance(val, dict):
+                    self.complete_first_run(val.get("theme"), val.get("preset"))
+                else:
+                    self.complete_first_run()
             elif act == "uiaccess":
                 self.trigger_uiaccess()
             elif act == "open_folder":
                 self.open_config_folder()
+            elif act == "copy_diagnostics":
+                self.copy_diagnostics()
             elif act == "check_update":
                 self.check_for_updates(manual=True)
             elif act == "reset":
@@ -792,30 +921,71 @@ class FluidCursorOverlay(QWidget):
         self._notify_settings_ui()
 
     def manage_ignore(self, action: str, pattern: str = "") -> str:
+        return self.manage_app_rule(action, pattern, "ignore")
+
+    def manage_app_rule(self, action: str, pattern: str = "", profile: str = "ignore") -> str:
+        from .config import APP_PROFILE_NAMES
+
         pat = pattern.strip().lower()
+        prof = profile.strip().lower()
+        if prof not in APP_PROFILE_NAMES:
+            prof = "ignore"
+
         if action == "add":
             if not pat:
                 return "Usage: ignore add <site-or-app-name>"
-            if pat not in self.cfg.ignore_apps:
-                self.cfg.ignore_apps.append(pat)
-                self._autosave()
-                self._notify_settings_ui()
-            return f"Added '{pat}' to ignore list ({len(self.cfg.ignore_apps)} total)."
-        if action == "remove":
-            if pat in self.cfg.ignore_apps:
-                self.cfg.ignore_apps.remove(pat)
-                self._autosave()
-                self._notify_settings_ui()
-                return f"Removed '{pat}' from ignore list."
-            return f"'{pat}' was not in the ignore list."
-        if action == "clear":
-            self.cfg.ignore_apps.clear()
+            for r in self.cfg.app_rules:
+                if r["pattern"] == pat:
+                    r["profile"] = prof
+                    break
+            else:
+                self.cfg.app_rules.append({"pattern": pat, "profile": prof})
+            self.cfg.clamp()
             self._autosave()
             self._notify_settings_ui()
-            return "Cleared ignore list."
-        if not self.cfg.ignore_apps:
-            return "Ignore list is empty. Add one with: ignore add <site-or-app>"
-        return "Ignored apps/sites: " + ", ".join(self.cfg.ignore_apps)
+            return f"Rule saved: {pat} -> {prof} ({len(self.cfg.app_rules)} total)."
+        if action == "remove":
+            before = len(self.cfg.app_rules)
+            self.cfg.app_rules = [r for r in self.cfg.app_rules if r["pattern"] != pat]
+            if len(self.cfg.app_rules) != before:
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                return f"Removed rule '{pat}'."
+            return f"'{pat}' was not in app rules."
+        if action == "clear":
+            self.cfg.app_rules.clear()
+            self.cfg.clamp()
+            self._autosave()
+            self._notify_settings_ui()
+            return "Cleared all app rules."
+        if not self.cfg.app_rules:
+            return "No app rules yet. Add one with: ignore add <site-or-app>"
+        return "App rules: " + ", ".join(f"{r['pattern']}({r['profile']})" for r in self.cfg.app_rules)
+
+    def cycle_app_rule_profile(self, pattern: str) -> None:
+        from .config import APP_PROFILE_NAMES
+
+        pat = pattern.strip().lower()
+        for r in self.cfg.app_rules:
+            if r["pattern"] == pat:
+                idx = APP_PROFILE_NAMES.index(r["profile"]) if r["profile"] in APP_PROFILE_NAMES else 0
+                r["profile"] = APP_PROFILE_NAMES[(idx + 1) % len(APP_PROFILE_NAMES)]
+                self.cfg.clamp()
+                self._autosave()
+                self._notify_settings_ui()
+                return
+
+    def complete_first_run(self, theme: str | None = None, preset: str | None = None) -> None:
+        if theme and theme in THEMES:
+            self.cfg.theme = theme
+            self._apply_theme_and_scale()
+        if preset in ("snappy", "liquid", "subtle"):
+            self.apply_preset(preset)
+        self.cfg.first_run_done = True
+        self._autosave()
+        self.repaint()
+        self._notify_settings_ui()
 
     def get_status_dict(self) -> dict:
         band = get_window_band(int(self.winId()))
@@ -853,6 +1023,14 @@ class FluidCursorOverlay(QWidget):
             "qt_dpr": self._current_qt_dpr,
             "dpi_factor": self.physics.dpi_factor,
             "refresh_hz": self._current_refresh_hz,
+            "battery_saver": self._battery_saver,
+            "remote_session": self._remote_session,
+            "yield_fullscreen": self.cfg.yield_fullscreen,
+            "respect_windows_a11y": self.cfg.respect_windows_a11y,
+            "pause_hotkey": "Ctrl+Alt+P",
+            "first_run_done": self.cfg.first_run_done,
+            "app_rules": [dict(r) for r in self.cfg.app_rules],
+            "active_app_rule": dict(self._active_app_rule) if self._active_app_rule else None,
             "ignore_apps": list(self.cfg.ignore_apps),
             "yielding_custom": self._yield_custom_cursor,
             "config_path": str(CONFIG_PATH),
@@ -1061,29 +1239,68 @@ class FluidCursorOverlay(QWidget):
 
     def _safe_tick(self) -> None:
         try:
+            self._heartbeat.beat(suspended=self._system_suspended or self._paused)
             self._process_commands()
-            if self._paused:
+
+            # Check single-instance "open settings" signal from a second launch
+            if self._instance_guard is not None and self._instance_guard.poll_open_settings_signal():
+                self.open_settings()
+
+            # Separate global Pause/Resume hotkey (Ctrl+Alt+P) — works even while paused
+            p_down = is_pause_hotkey_down()
+            if p_down and not self._pause_hotkey_was_down:
+                self.toggle_pause()
+                log_event(f"Pause hotkey toggled; paused={self._paused}.")
+            self._pause_hotkey_was_down = p_down
+
+            if self._paused or self._system_suspended:
                 return
 
             hwnd = int(self.winId())
             pos = QCursor.pos()
             self._frame_count += 1
 
-            # 1. Native-cursor yield (higher-band OS window without UIAccess OR ignored app/site)
+            # Battery saver & remote session check (~every 2s)
+            if self._frame_count % 120 == 0:
+                new_bs = is_battery_saver_on()
+                if new_bs != self._battery_saver:
+                    self._battery_saver = new_bs
+                    if not self._in_idle_throttle:
+                        self._timer.setInterval(self._active_timer_interval())
+                self._remote_session = is_remote_session()
+
+            # 1. Native-cursor yield (higher-band OS window, Start/Search flyout, fullscreen, RDP, or ignored app)
             if self._frame_count % 5 == 0:
-                obstructed = is_higher_band_obstructing(hwnd, pos.x(), pos.y())
-                ignored = (
-                    not obstructed
-                    and bool(self.cfg.ignore_apps)
-                    and matches_ignored_window(
-                        hwnd, pos.x(), pos.y(), self.cfg.ignore_apps
+                fs_yield = self.cfg.yield_fullscreen and (
+                    self._remote_session or is_exclusive_fullscreen()
+                )
+                obstructed = (
+                    not fs_yield
+                    and (
+                        is_higher_band_obstructing(hwnd, pos.x(), pos.y())
+                        or is_shell_flyout_foreground(hwnd)
                     )
                 )
-                should_yield_native = obstructed or ignored
+                matched_rule = (
+                    match_app_rule(hwnd, pos.x(), pos.y(), self.cfg.app_rules)
+                    if (not fs_yield and not obstructed and self.cfg.app_rules)
+                    else None
+                )
+                ignored = matched_rule is not None and matched_rule[1] == "ignore"
+                if matched_rule is not None and matched_rule[1] != "ignore":
+                    pat, prof = matched_rule
+                    if self._active_app_rule is None or self._active_app_rule["pattern"] != pat or self._active_app_rule["profile"] != prof:
+                        self._active_app_rule = {"pattern": pat, "profile": prof}
+                        self.physics.set_runtime_override(APP_PROFILE_OVERRIDES.get(prof))
+                elif self._active_app_rule is not None:
+                    self._active_app_rule = None
+                    self.physics.set_runtime_override(None)
+                should_yield_native = fs_yield or obstructed or ignored
+                self._yield_remote_or_fs = fs_yield
                 if should_yield_native and not self._yield_native_cursor:
                     self._yield_native_cursor = True
                     self._yield_custom_cursor = False
-                    self.hide()
+                    self._hard_hide_overlay()
                     self._cursor_mgr.restore()
                     return
                 elif not should_yield_native and self._yield_native_cursor:
@@ -1108,10 +1325,10 @@ class FluidCursorOverlay(QWidget):
                     os_state = mapped_state
                     is_custom = False
 
-            if self.cfg.auto_hide:
+            if self.cfg.auto_hide or self.cfg.yield_fullscreen:
                 if not os_visible and self._os_visible:
                     self._os_visible = False
-                    self.hide()
+                    self._hard_hide_overlay()
                     return
                 elif os_visible and not self._os_visible:
                     self._os_visible = True
@@ -1124,7 +1341,7 @@ class FluidCursorOverlay(QWidget):
             want_custom_yield = self.cfg.smart_custom_cursor and is_custom
             if want_custom_yield and not self._yield_custom_cursor:
                 self._yield_custom_cursor = True
-                self.hide()
+                self._hard_hide_overlay()
                 return
             elif not want_custom_yield and self._yield_custom_cursor:
                 self._yield_custom_cursor = False
@@ -1156,22 +1373,23 @@ class FluidCursorOverlay(QWidget):
             if needs_repaint:
                 self.repaint()
 
-            # Adaptive idle throttle: drop to 16 ms (~60 Hz) when stationary on high-Hz monitors,
-            # waking instantly back to full monitor Hz on the first move or animation tick.
+            # Adaptive idle throttle (even slower fallback poll when Raw Input wake is active!)
             if moved or needs_repaint or self._learn_session is not None:
                 self._idle_ticks = 0
                 if self._in_idle_throttle:
                     self._in_idle_throttle = False
-                    self._timer.setInterval(self._timer_interval_ms)
+                    self._timer.setInterval(self._active_timer_interval())
             else:
                 self._idle_ticks += 1
+                raw_on = self._event_listener is not None and self._event_listener.raw_input_active
+                idle_ms = 64 if raw_on else 16
                 if (
                     not self._in_idle_throttle
                     and self._idle_ticks >= 45
-                    and self._timer_interval_ms < 16
+                    and self._timer.interval() < idle_ms
                 ):
                     self._in_idle_throttle = True
-                    self._timer.setInterval(16)
+                    self._timer.setInterval(idle_ms)
         except Exception:
             self._fail_safe_abort()
 
@@ -1227,9 +1445,10 @@ class FluidCursorOverlay(QWidget):
                 painter.setOpacity(self.cfg.cursor_opacity)
 
             blur_amt = self.physics.blur_amt
-            if blur_amt > 0.015:
+            reduce_fx = self.cfg.respect_windows_a11y and not self._a11y_animations
+            if blur_amt > 0.04 and not reduce_fx:
                 blur_reach = min(24.0, (11.5 * blur_amt) * s)
-                steps = 6
+                steps = 2 if self._battery_saver else 6
                 tail_ref = local_nodes[min(3, len(local_nodes) - 1)]
                 ref_len = math.hypot(tail_ref.x(), tail_ref.y())
                 if ref_len > 1.5:

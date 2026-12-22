@@ -33,7 +33,7 @@
           <span id="upd-pill-text">v1.0.1</span>
         </button>
 
-        <label class="switch header-switch" title="Pause / Resume Fluid Cursor">
+        <label class="switch header-switch" title="Pause / Resume Fluid Cursor (Ctrl+Alt+P)">
           <input type="checkbox" id="tg-active" checked />
           <span class="track"></span>
         </label>
@@ -217,12 +217,23 @@
         </div>
 
         <div class="right-group">
-          <div class="sec-title">IGNORE LIST</div>
+          <div class="sec-head-inline">
+            <span class="sec-title">APP RULES</span>
+            <span class="active-rule-badge" id="active-rule-badge" hidden></span>
+          </div>
           <div class="ignore-wrap" id="ignore-wrap">
             <div class="ignore-chips" id="ignore-chips"></div>
-            <button class="chip-add" id="btn-ignore-open" type="button">+ Add</button>
+            <button class="chip-add" id="btn-ignore-open" type="button">+ Add Rule</button>
             <form class="ignore-inline" id="ignore-form" hidden>
-              <input type="text" id="ignore-input" placeholder="App name…" autocomplete="off" />
+              <input type="text" id="ignore-input" placeholder="figma, powerpoint…" autocomplete="off" />
+              <select id="rule-profile" class="rule-select" aria-label="Profile">
+                <option value="ignore">Native</option>
+                <option value="still">Still (0 stretch)</option>
+                <option value="spotlight">Spotlight</option>
+                <option value="snappy">Snappy</option>
+                <option value="liquid">Liquid</option>
+                <option value="subtle">Subtle</option>
+              </select>
               <button class="mini-btn accent" type="submit">Add</button>
             </form>
           </div>
@@ -240,6 +251,7 @@
         <span class="foot-label">Run on Startup</span>
         <span class="foot-sep"></span>
         <button class="foot-link" id="btn-folder" type="button">Config</button>
+        <button class="foot-link" id="btn-diag" type="button" title="Copy diagnostics report for bug reports">Diagnostics</button>
         <button class="foot-link" id="btn-uiaccess" type="button">Admin Mode</button>
         <span class="foot-dpi" id="dpi-badge"></span>
       </div>
@@ -308,6 +320,50 @@
           <button class="slot-chip" data-spot="right_ripple_rgba" type="button"><span class="dot-sw" id="dot-right"></span>Right Click</button>
         </div>
         <div id="spot-picker-mount"></div>
+      </div>
+    </div>
+
+    <!-- ==================== SHEET: FIRST-RUN WELCOME ==================== -->
+    <div class="sheet welcome-sheet" id="welcome-sheet" hidden>
+      <div class="sheet-card welcome-card">
+        <div class="welcome-top">
+          <svg class="welcome-logo" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M6.2 4.3C7.4 4.0 8.6 4.6 9.7 5.4L21.5 13.1C22.9 14.1 22.6 16.3 20.9 16.7L15.1 17.5C14.1 17.7 13.4 18.4 12.8 19.3L10.1 23.4C8.8 24.6 7.1 23.7 6.9 22.1L5.1 6.4C4.9 5.1 5.4 4.5 6.2 4.3Z" fill="#0B0C0E" stroke="#FFFFFF" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+          </svg>
+          <div>
+            <div class="welcome-title">Welcome to fluid<span class="dot">.</span></div>
+            <div class="welcome-sub">Pick a feel and you're ready in 5 seconds.</div>
+          </div>
+        </div>
+
+        <div class="welcome-group">
+          <div class="sec-title">CHOOSE A FEEL</div>
+          <div class="welcome-presets" id="welcome-presets">
+            <button class="w-pill active" data-wpreset="snappy" type="button">Snappy<span>Balanced &amp; crisp</span></button>
+            <button class="w-pill" data-wpreset="liquid" type="button">Liquid<span>Stretchy &amp; bouncy</span></button>
+            <button class="w-pill" data-wpreset="subtle" type="button">Subtle<span>Calm &amp; minimal</span></button>
+          </div>
+        </div>
+
+        <div class="welcome-group">
+          <div class="sec-title">CHOOSE A LOOK</div>
+          <div class="welcome-themes" id="welcome-themes">
+            <button class="w-pill active" data-wtheme="dark" type="button">Dark</button>
+            <button class="w-pill" data-wtheme="light" type="button">Light</button>
+            <button class="w-pill" data-wtheme="frost" type="button">Frost</button>
+            <button class="w-pill" data-wtheme="accent" type="button">Accent</button>
+          </div>
+        </div>
+
+        <div class="welcome-keys">
+          <div class="wk-row"><kbd>Ctrl + Alt + Q</kbd><span>Emergency reset — restores your normal mouse</span></div>
+          <div class="wk-row"><kbd>Ctrl + Alt + P</kbd><span>Pause / resume (great for screen sharing)</span></div>
+          <div class="wk-row"><kbd>System Tray</kbd><span>Right-click the dart icon for Settings anytime</span></div>
+        </div>
+
+        <div class="welcome-foot">
+          <button class="btn-done welcome-go" id="btn-welcome-start" type="button">Start Using Fluid</button>
+        </div>
       </div>
     </div>
 

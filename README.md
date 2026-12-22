@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Parthsadaria/fluid-cursor/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v1.0.1-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.0.1" />
+    <img src="https://img.shields.io/badge/Download-v1.1.0-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.1.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%26%2011%20(64--bit)-111318?style=for-the-badge" alt="Windows 10 & 11" />
   <img src="https://img.shields.io/badge/License-MIT-00C97E?style=for-the-badge" alt="MIT License" />
@@ -71,7 +71,7 @@ Right-click the tray icon and hit **Open Settings…**. It opens a clean 2-colum
 
 ## Download & Setup
 
-1. Grab **`FluidCursor-v1.0.1-win64.zip`** (~22 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
+1. Grab **`FluidCursor-v1.1.0-win64.zip`** (~23 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
 2. **Unzip** it anywhere you like (e.g. `Documents\FluidCursor`).
 3. Double-click **`FluidCursor.exe`**.
 
@@ -79,7 +79,7 @@ That's it. You'll see a small dart icon in your Windows system tray.
 
 | Action | How |
 | --- | --- |
-| **Pause / Resume** | Left-click the tray icon |
+| **Pause / Resume** | **`Ctrl + Alt + P`** or left-click the tray icon |
 | **Open Settings** | Right-click tray icon → **Open Settings…** |
 | **Quick Theme / Spotlight** | Right-click tray icon |
 | **Start with Windows** | Toggle inside **Settings → Smart** or the tray menu |
@@ -99,7 +99,10 @@ That's it. You'll see a small dart icon in your Windows system tray.
 - **Respects Games & Custom Apps:** Automatically steps aside when a game hides the mouse or an app shows its own custom tool icon
 - **Browser Hand Detection:** Can learn Chrome/Edge's dragging hand on sites like Google Maps or Figma so it keeps morphing smoothly instead of switching back
 - **Multi-Monitor Friendly:** Keeps cursor size consistent across mixed-DPI screens (Windows Scale or Physical Size mode)
-- **Ignore List:** Add any app name or browser tab title (like `photoshop`, `valorant`, `figma`) to use the regular Windows cursor there
+- **Per-App Profiles (`App Rules`):** Give any app or tab title its own temporary profile — e.g. `Still` (zero stretch) in Figma, `Spotlight` in PowerPoint, or `Native` in Valorant
+- **First-Run Welcome Screen:** Pick a feel & look on first launch and see the shortcuts in 5 seconds
+- **Built for Windows Edge Cases:** Watchdog hang detection, lock/unlock/sleep/RDP/UAC/shutdown transitions, exclusive fullscreen auto-yield, Battery Saver mode, Raw Input wake, and `Restore-Cursor.cmd` in the zip
+- **Single-Instance & Diagnostics:** Launching a second time opens Settings instead of restarting; one-click **Diagnostics** copies debug info + rotating log
 - **Show Over Start Menu & Alt+Tab:** Optional Admin mode (`Enable (Admin)`) keeps your cursor visible above Taskbar, Start Menu, and Alt+Tab
 - **Auto-Saves Everything:** Every change writes straight to `config.json` automatically
 - **Safety Helper:** A separate tiny watcher restores your normal Windows mouse immediately if the app is force-closed
@@ -132,8 +135,6 @@ Here's what's planned for future updates — see the full **[Roadmap](docs/roadm
 
 | Status | Feature |
 | --- | --- |
-| 🔜 Next | **Per-app presets** — e.g. Spotlight on OBS, Subtle on VS Code |
-| 🔜 Next | **Quick global hotkeys** — pause or toggle Spotlight without opening the tray |
 | 💡 Exploring | **Click sound packs** — optional tiny mechanical / soft pop sounds |
 | 💡 Exploring | **Extra cursor styles** — pill dot, minimal ring, retro chunky dart |
 | 💡 Exploring | **Portable `.exe` & installer option** — one-click setup with shortcuts |

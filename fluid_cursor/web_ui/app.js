@@ -217,10 +217,18 @@
   });
 
   // ==================== SHEETS ====================
-  const SHEETS = ['shapes-sheet', 'custom-sheet', 'spot-sheet', 'update-sheet'];
+  const SHEETS = ['shapes-sheet', 'custom-sheet', 'spot-sheet', 'update-sheet', 'welcome-sheet'];
   const openSheet = (id) => SHEETS.forEach((s) => { $(s).hidden = s !== id; });
   const closeSheets = () => SHEETS.forEach((s) => { $(s).hidden = true; });
-  SHEETS.forEach((s) => $(s).addEventListener('click', (e) => { if (e.target === $(s)) closeSheets(); }));
+  ['shapes-sheet', 'custom-sheet', 'spot-sheet', 'update-sheet'].forEach((s) =>
+    $(s).addEventListener('click', (e) => { if (e.target === $(s)) closeSheets(); })
+  );
+  const PROFILE_LABELS = {
+    ignore: 'Native', still: 'Still', spotlight: 'Spotlight',
+    snappy: 'Snappy', liquid: 'Liquid', subtle: 'Subtle',
+  };
+  let welcomeTheme = 'dark';
+  let welcomePreset = 'snappy';
   $('close-shapes-sheet').addEventListener('click', closeSheets);
   $('close-custom-sheet').addEventListener('click', closeSheets);
   $('close-spot-sheet').addEventListener('click', closeSheets);
@@ -358,16 +366,46 @@
       note.hidden = false; note.textContent = `${state.learned_grab_count} grab · ${state.learned_grabbing_count} drag learned`;
     } else note.hidden = true;
 
+    // Per-app profile rules
+    const activeRule = state.active_app_rule;
+    const arBadge = $('active-rule-badge');
+    if (activeRule) {
+      arBadge.hidden = false;
+      arBadge.textContent = `${activeRule.pattern} · ${PROFILE_LABELS[activeRule.profile] || activeRule.profile}`;
+    } else {
+      arBadge.hidden = true;
+    }
+
     const chips = $('ignore-chips');
     chips.innerHTML = '';
-    (state.ignore_apps || []).forEach((pat) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'chip-pill'; b.textContent = `${pat} ×`;
-      b.addEventListener('click', async () => {
-        const next = await api('/api/action', { action: 'ignore_remove', value: pat });
+    const rules = Array.isArray(state.app_rules) && state.app_rules.length
+      ? state.app_rules
+      : (state.ignore_apps || []).map((p) => ({ pattern: p, profile: 'ignore' }));
+    rules.forEach((rule) => {
+      const wrap = document.createElement('span');
+      wrap.className = 'rule-chip';
+      const name = document.createElement('span');
+      name.textContent = rule.pattern;
+      const profBtn = document.createElement('button');
+      profBtn.type = 'button';
+      profBtn.className = `rule-prof p-${rule.profile}`;
+      profBtn.title = 'Click to switch profile';
+      profBtn.textContent = PROFILE_LABELS[rule.profile] || rule.profile;
+      profBtn.addEventListener('click', async () => {
+        const next = await api('/api/action', { action: 'rule_cycle', value: rule.pattern });
         if (next) { state = next; render(); }
       });
-      chips.appendChild(b);
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'rule-del';
+      delBtn.title = 'Remove rule';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', async () => {
+        const next = await api('/api/action', { action: 'rule_remove', value: rule.pattern });
+        if (next) { state = next; render(); }
+      });
+      wrap.append(name, profBtn, delBtn);
+      chips.appendChild(wrap);
     });
 
     const ua = $('btn-uiaccess');
@@ -411,6 +449,7 @@
     }
 
     if (state.open_tab === 'updates') { state.open_tab = null; openSheet('update-sheet'); }
+    else if (state.open_tab === 'welcome') { state.open_tab = null; openSheet('welcome-sheet'); }
   }
 
   // ==================== WIRE EVENTS ====================
@@ -520,15 +559,48 @@
     $('btn-ignore-open').hidden = true; $('ignore-form').hidden = false; $('ignore-input').focus();
   });
   $('ignore-input').addEventListener('blur', () => {
-    setTimeout(() => { if (!$('ignore-input').value.trim()) { $('ignore-form').hidden = true; $('btn-ignore-open').hidden = false; } }, 150);
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active && ($('ignore-form').contains(active))) return;
+      if (!$('ignore-input').value.trim()) { $('ignore-form').hidden = true; $('btn-ignore-open').hidden = false; }
+    }, 180);
   });
   $('ignore-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const val = $('ignore-input').value.trim();
+    const profile = $('rule-profile').value || 'ignore';
     $('ignore-input').value = ''; $('ignore-form').hidden = true; $('btn-ignore-open').hidden = false;
     if (!val) return;
-    const next = await api('/api/action', { action: 'ignore_add', value: val });
+    const next = await api('/api/action', { action: 'rule_add', value: { pattern: val, profile } });
     if (next) { state = next; render(); }
+  });
+
+  // First-run welcome screen
+  document.querySelectorAll('#welcome-presets .w-pill').forEach((b) => {
+    b.addEventListener('click', async () => {
+      welcomePreset = b.dataset.wpreset;
+      document.querySelectorAll('#welcome-presets .w-pill').forEach((x) => x.classList.toggle('active', x === b));
+      const next = await api('/api/action', { action: 'preset', value: welcomePreset });
+      if (next) { state = next; render(); }
+    });
+  });
+  document.querySelectorAll('#welcome-themes .w-pill').forEach((b) => {
+    b.addEventListener('click', async () => {
+      welcomeTheme = b.dataset.wtheme;
+      document.querySelectorAll('#welcome-themes .w-pill').forEach((x) => x.classList.toggle('active', x === b));
+      const next = await api('/api/action', { action: 'theme', value: welcomeTheme });
+      if (next) { state = next; render(); }
+    });
+  });
+  $('btn-welcome-start').addEventListener('click', async () => {
+    const next = await api('/api/action', {
+      action: 'complete_welcome',
+      value: { theme: welcomeTheme, preset: welcomePreset },
+    });
+    if (next) { state = next; }
+    closeSheets();
+    render();
+    showToast('Ready! Right-click tray icon anytime.');
   });
 
   $('tg-startup').addEventListener('change', async (e) => {
@@ -537,6 +609,10 @@
     showToast(e.target.checked ? 'Starts with Windows' : 'Startup turned off');
   });
   $('btn-folder').addEventListener('click', () => api('/api/action', { action: 'open_folder' }));
+  $('btn-diag').addEventListener('click', async () => {
+    await api('/api/action', { action: 'copy_diagnostics' });
+    showToast('Diagnostics copied to clipboard');
+  });
   $('btn-uiaccess').addEventListener('click', () => { api('/api/action', { action: 'uiaccess' }); showToast('Requesting admin mode…'); });
   $('btn-check-update').addEventListener('click', async () => {
     state.checking_updates = true; render(); await api('/api/action', { action: 'check_update' });
@@ -607,15 +683,120 @@
     requestAnimationFrame(loop);
 
     setInterval(async () => {
-      if (dragLock || document.hidden) return;
+      if (dragLock) return;
+      if (document.hidden) {
+        api('/api/ping');
+        return;
+      }
       const fresh = await api('/api/state');
       if (fresh) { state = fresh; render(); }
     }, 2500);
   }
 
   window.addEventListener('pagehide', () => {
-    try { navigator.sendBeacon(`/api/bye?token=${encodeURIComponent(TOKEN)}`); } catch {}
+    try { navigator.sendBeacon(`/api/bye?token=${encodeURIComponent(TOKEN)}`); } catch { }
   });
 
   boot();
+})();
+// Venom effects. Paste at the very bottom of app.js.
+(() => {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // 1. Selection that pours from one button to the next
+  document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute"><filter id="goo"><feGaussianBlur stdDeviation="6"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/></filter></svg>');
+  ['preset-row', 'state-strip'].forEach((id) => {
+    const box = document.getElementById(id);
+    const layer = document.createElement('div');
+    layer.className = 'goo';
+    layer.innerHTML = '<i></i>'.repeat(5);
+    box.prepend(layer);
+    const move = () => {
+      const a = box.querySelector('button.active');
+      layer.hidden = !a;
+      if (!a) return;
+      const x = a.offsetLeft, y = a.offsetTop, w = a.offsetWidth, h = a.offsetHeight;
+      [...layer.children].forEach((d, i) => {
+        const s = h * (0.9 - i * 0.12);
+        Object.assign(d.style, {
+          left: `${i ? x + w / 2 - s / 2 : x}px`, top: `${i ? y + h / 2 - s / 2 : y}px`,
+          width: `${i ? s : w}px`, height: `${i ? s : h}px`,
+          transitionDelay: calm ? '0s' : `${i ? (i - 1) * 0.06 : 0.07}s`,
+        });
+      });
+    };
+    new MutationObserver(move).observe(box, { subtree: true, attributeFilter: ['class'] });
+    new ResizeObserver(move).observe(box);
+  });
+
+  // 2. Symbiote around the preview that reaches for your pointer
+  const box = document.getElementById('sandbox');
+  const cv = document.createElement('canvas');
+  cv.className = 'venom';
+  box.prepend(cv);
+  const g = cv.getContext('2d');
+  let mouse = null;
+  box.addEventListener('pointermove', (e) => {
+    const r = box.getBoundingClientRect();
+    mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  });
+  box.addEventListener('pointerleave', () => { mouse = null; });
+
+  // [edge position x, y (0..1), inward direction x, y]
+  const arms = [[.15, 0, 0, 1], [.6, 0, 0, 1], [1, .25, -1, 0], [1, .7, -1, 0], [.8, 1, 0, -1], [.35, 1, 0, -1], [0, .75, 1, 0], [0, .3, 1, 0]]
+    .map(([u, v, nx, ny]) => ({ u, v, nx, ny, x: null, y: 0, vx: 0, vy: 0 }));
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    const w = box.clientWidth, h = box.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const t = calm ? 0 : ts / 1000;
+    const dots = [];
+
+    // wobbling liquid rim
+    const around = 2 * (w + h);
+    for (let d = 0, k = 0; d < around; d += 16, k++) {
+      const p = d < w ? [d, 0] : d < w + h ? [w, d - w] : d < 2 * w + h ? [2 * w + h - d, h] : [0, around - d];
+      dots.push([p[0], p[1], 7 + 4 * Math.sin(t * 1.6 + k * 0.7) + 3 * Math.sin(k * 0.31 - t)]);
+    }
+
+    arms.forEach((a, i) => {
+      const rx = a.u * w, ry = a.v * h;
+      const reach = 34 + 26 * Math.sin(t * 1.3 + i * 2);
+      let tx = rx + a.nx * reach + a.ny * Math.sin(t + i) * 22;
+      let ty = ry + a.ny * reach + a.nx * Math.cos(t + i) * 22;
+      if (mouse) {
+        const near = Math.max(0, 1 - Math.hypot(mouse.x - rx, mouse.y - ry) / 280);
+        const pull = Math.min(0.85, near * 1.8);
+        tx += (mouse.x - tx) * pull; ty += (mouse.y - ty) * pull;
+      }
+      if (a.x === null) { a.x = tx; a.y = ty; }
+      a.vx = (a.vx + (tx - a.x) * 0.05) * 0.8; a.vy = (a.vy + (ty - a.y) * 0.05) * 0.8;
+      a.x += a.vx; a.y += a.vy;
+      const bend = Math.sin(t * 2.2 + i) * 22;
+      const cx = (rx + a.x) / 2 + a.ny * bend, cy = (ry + a.y) / 2 + a.nx * bend;
+      for (let n = 0; n <= 36; n++) {
+        const s = n / 36, m = 1 - s;
+        dots.push([
+          m * m * rx + 2 * m * s * cx + s * s * a.x,
+          m * m * ry + 2 * m * s * cy + s * s * a.y,
+          2.5 + 17 * m * m * m + (n > 32 ? (n - 32) * 0.8 : 0),
+        ]);
+      }
+    });
+
+    // outline pass, then black fill: everything merges into one body
+    [[1.4, 'rgba(255,255,255,.75)'], [0, '#000']].forEach(([grow, color]) => {
+      g.beginPath();
+      dots.forEach(([x, y, r]) => { g.moveTo(x + r + grow, y); g.arc(x, y, r + grow, 0, 7); });
+      g.fillStyle = color;
+      g.fill();
+    });
+  }
+  requestAnimationFrame(frame);
 })();

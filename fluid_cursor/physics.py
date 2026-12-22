@@ -58,6 +58,20 @@ class FluidPhysicsEngine:
         self._squish_vel = 0.0
         self.ripples: list[ClickRipple] = []
         self.halo_fade = 1.0 if config.presentation_mode else 0.0
+        self._runtime_override: dict[str, float | bool] = {}
+
+    def set_runtime_override(self, override: dict[str, float | bool] | None) -> None:
+        self._runtime_override = dict(override) if override else {}
+
+    def _p_float(self, name: str) -> float:
+        if name in self._runtime_override:
+            return float(self._runtime_override[name])
+        return float(getattr(self.cfg, name))
+
+    def _p_bool(self, name: str) -> bool:
+        if name in self._runtime_override:
+            return bool(self._runtime_override[name])
+        return bool(getattr(self.cfg, name))
 
     def reset_trail(self, pos: QPoint) -> None:
         """Snaps spine & motion state cleanly to pos when resuming from hide/yield."""
@@ -135,9 +149,10 @@ class FluidPhysicsEngine:
             self.active_state = target_state
             self._state_settled = False
 
-        if self.cfg.presentation_mode or self.cfg.click_ripple:
+        present_on = self._p_bool("presentation_mode")
+        if present_on or self.cfg.click_ripple:
             if left_down and not self._was_pressed:
-                if self.cfg.presentation_mode:
+                if present_on:
                     left_col = self.cfg.left_ripple_rgba
                 elif self.cfg.theme == "custom":
                     left_col = self.cfg.custom_ripple_rgba
@@ -155,7 +170,7 @@ class FluidPhysicsEngine:
             or abs(self._squish_vel) > 0.01
         )
         animating_spinner = self.active_state in ("wait", "progress")
-        target_halo = 1.0 if self.cfg.presentation_mode else 0.0
+        target_halo = 1.0 if self._p_bool("presentation_mode") else 0.0
         halo_active = abs(target_halo - self.halo_fade) > 0.004
         dpi_active = abs(self.target_dpi_factor - self.dpi_factor) > 0.002
 
@@ -210,10 +225,14 @@ class FluidPhysicsEngine:
             self.dir_x = self.vel_x / speed
             self.dir_y = self.vel_y / speed
 
+        stretch = self._p_float("stretchiness")
+        morph_spd = self._p_float("morph_speed")
+        thresh = self._p_float("threshold_speed")
+
         self.nodes[0] = QPointF(float(pos.x()), float(pos.y()))
-        base_link_tau = 0.0046 * (0.45 + 0.55 * self.cfg.stretchiness)
-        if speed < self.cfg.threshold_speed:
-            base_link_tau /= (1.15 * self.cfg.morph_speed)
+        base_link_tau = 0.0046 * (0.45 + 0.55 * stretch)
+        if speed < thresh:
+            base_link_tau /= (1.15 * morph_spd)
         link_alpha = 1.0 - math.exp(-dt / max(0.0015, base_link_tau))
 
         for i in range(1, NUM_SPINE_NODES):
@@ -226,7 +245,7 @@ class FluidPhysicsEngine:
 
         if not self._state_settled:
             target_pts = self._state_cache[self.active_state]
-            s_tau = 0.034 / self.cfg.morph_speed
+            s_tau = 0.034 / morph_spd
             s_alpha = 1.0 - math.exp(-dt / s_tau)
             max_err = 0.0
             for i in range(len(self._blended_base)):
@@ -242,36 +261,37 @@ class FluidPhysicsEngine:
                 self._blended_base = [QPointF(p) for p in target_pts]
                 self._state_settled = True
 
-        full_blob_speed = self.cfg.threshold_speed + 820.0
-        if speed <= self.cfg.threshold_speed:
+        full_blob_speed = thresh + 820.0
+        if speed <= thresh:
             target_morph = 0.0
         else:
             raw_t = max(
                 0.0,
                 min(
                     1.0,
-                    (speed - self.cfg.threshold_speed)
-                    / max(full_blob_speed - self.cfg.threshold_speed, 1.0),
+                    (speed - thresh)
+                    / max(full_blob_speed - thresh, 1.0),
                 ),
             )
             target_morph = raw_t * raw_t * (3.0 - 2.0 * raw_t)
 
         tau_morph = (
             0.036 if target_morph >= self.blob_morph else 0.052
-        ) / self.cfg.morph_speed
+        ) / morph_spd
         self.blob_morph += (target_morph - self.blob_morph) * (
             1.0 - math.exp(-dt / tau_morph)
         )
         if self.blob_morph < 1e-3 and target_morph == 0.0:
             self.blob_morph = 0.0
 
-        if self.cfg.blur_strength <= 0.01 or speed <= self.cfg.threshold_speed * 0.65:
+        blur_str = self._p_float("blur_strength")
+        if blur_str <= 0.01 or speed <= thresh * 0.65:
             target_blur = 0.0
         else:
             b_t = max(
-                0.0, min(1.0, (speed - self.cfg.threshold_speed * 0.65) / 1450.0)
+                0.0, min(1.0, (speed - thresh * 0.65) / 1450.0)
             )
-            target_blur = b_t * min(2.0, self.cfg.blur_strength)
+            target_blur = b_t * min(2.0, blur_str)
 
         blur_tau = 0.022 if target_blur >= self.blur_amt else 0.032
         self.blur_amt += (target_blur - self.blur_amt) * (
@@ -319,7 +339,7 @@ class FluidPhysicsEngine:
 
         eff_scale = self.cfg.cursor_scale * self.dpi_factor
         max_stretch_px = min(
-            116.0, 74.0 * self.cfg.stretchiness * eff_scale
+            116.0, 74.0 * self._p_float("stretchiness") * eff_scale
         )
         blob_samples = build_curved_blob_samples(
             local_nodes,

@@ -323,6 +323,11 @@ def main() -> None:
         default_cfg = root / "config.json"
         if default_cfg.exists() and not (out_dir / "config.json").exists():
             shutil.copy2(default_cfg, out_dir / "config.json")
+        restore_cmd = out_dir / "Restore-Cursor.cmd"
+        restore_cmd.write_text(
+            '@echo off\r\n"%~dp0FluidCursor.exe" --restore\r\necho Windows cursor restored.\r\npause\r\n',
+            encoding="utf-8",
+        )
         print(f"[3/3] Built lean executable: {out_dir / 'FluidCursor.exe'}")
     else:
         print(f"[3/3] Built portable executable: {root / 'dist' / f'FluidCursor-v{__version__}-portable.exe'}")

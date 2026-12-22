@@ -78,6 +78,27 @@ def _clean_str_list(value: object, lower: bool = True) -> list[str]:
     return cleaned
 
 
+APP_PROFILE_NAMES = ("ignore", "still", "snappy", "liquid", "subtle", "spotlight")
+
+
+def _clean_app_rules(value: object) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    seen: set[str] = set()
+    cleaned: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        pat = str(item.get("pattern") or "").strip().lower()
+        prof = str(item.get("profile") or "ignore").strip().lower()
+        if prof not in APP_PROFILE_NAMES:
+            prof = "ignore"
+        if pat and pat not in seen:
+            seen.add(pat)
+            cleaned.append({"pattern": pat, "profile": prof})
+    return cleaned
+
+
 @dataclass
 class CursorConfig:
     stretchiness: float = 1.0          # 0.2 .. 2.5
@@ -98,6 +119,8 @@ class CursorConfig:
     click_ripple: bool = False         # Subtle expanding ring on left-click
     forced_state: str = "auto"         # "auto" or any registered state name
     ignore_apps: list[str] = field(default_factory=list)
+    app_rules: list[dict[str, str]] = field(default_factory=list)
+    first_run_done: bool = False
 
     # Feature B: Presentation / Recording Mode
     presentation_mode: bool = False
@@ -116,8 +139,10 @@ class CursorConfig:
     dpi_scaling: bool = True
     dpi_mode: str = "effective"        # "effective" or "raw"
 
-    # Updates
+    # Updates & system QoL
     check_updates: bool = True
+    respect_windows_a11y: bool = True
+    yield_fullscreen: bool = True
 
     def clamp(self) -> None:
         self.stretchiness = max(0.2, min(2.5, float(self.stretchiness)))
@@ -138,6 +163,15 @@ class CursorConfig:
         self.click_squish = bool(self.click_squish)
         self.click_ripple = bool(self.click_ripple)
         self.ignore_apps = _clean_str_list(self.ignore_apps, lower=True)
+        self.app_rules = _clean_app_rules(self.app_rules)
+        existing_pats = {r["pattern"] for r in self.app_rules}
+        for pat in self.ignore_apps:
+            if pat not in existing_pats:
+                self.app_rules.append({"pattern": pat, "profile": "ignore"})
+                existing_pats.add(pat)
+        # Keep legacy ignore_apps synced with 'ignore' rules
+        self.ignore_apps = [r["pattern"] for r in self.app_rules if r["profile"] == "ignore"]
+        self.first_run_done = bool(self.first_run_done)
 
         self.presentation_mode = bool(self.presentation_mode)
         self.halo_radius = max(10.0, min(64.0, float(self.halo_radius)))
@@ -155,6 +189,8 @@ class CursorConfig:
             self.dpi_mode = "effective"
 
         self.check_updates = bool(self.check_updates)
+        self.respect_windows_a11y = bool(self.respect_windows_a11y)
+        self.yield_fullscreen = bool(self.yield_fullscreen)
 
     def active_palette(self) -> dict[str, tuple[int, int, int, int]]:
         if self.theme == "custom":

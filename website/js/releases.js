@@ -8,12 +8,12 @@
   const CACHE_TTL_MS = 10 * 60 * 1000;
 
   const FALLBACK_RELEASE = {
-    version: '1.0.1',
-    tag: 'v1.0.1',
-    assetName: 'FluidCursor-v1.0.1-win64.zip',
+    version: '1.1.0',
+    tag: 'v1.1.0',
+    assetName: 'FluidCursor-v1.1.0-win64.zip',
     downloadUrl: FALLBACK_PAGE,
     releaseUrl: FALLBACK_PAGE,
-    sizeLabel: '~22 MB',
+    sizeLabel: '~23 MB',
     publishedAt: '',
   };
 

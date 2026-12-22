@@ -2,12 +2,15 @@
 
 Here's what's planned next for Fluid Cursor. Nothing here is set in stone — ideas and bug reports in **[Issues](https://github.com/Parthsadaria/fluid-cursor/issues)** help shape what gets built first!
 
-## Next Up
+## Shipped in v1.1.0
 
-- [ ] **Per-App Profiles**
-  Automatically switch feel or mode per app — for example, Spotlight Mode when OBS or PowerPoint is active, and Subtle when coding in VS Code.
-- [ ] **Quick Global Toggle Hotkey**
-  Customizable shortcut to pause/resume or toggle Spotlight Mode mid-recording without touching the tray.
+- [x] **First-Run Welcome Screen** — pick feel + look, see **`Ctrl+Alt+Q`**, **`Ctrl+Alt+P`**, and tray controls
+- [x] **Per-App Profiles (`App Rules`)** — `Native`, `Still` (0 stretch), `Spotlight`, `Snappy`, `Liquid`, `Subtle` per app/tab
+- [x] **Hang Detection & System Transitions** — shared-memory heartbeat watchdog, lock/unlock/sleep/RDP/display/UAC/logoff hooks
+- [x] **Fullscreen, RDP & Shell Flyout Auto-Yield** — hides cleanly with `SW_HIDE`
+- [x] **Raw Input Wake & Battery Saver** — wakes instantly on mouse input, caps blur & frame rate on Battery Saver
+- [x] **Single-Instance Mutex & `Ctrl+Alt+P` Pause Hotkey** — second launch opens Settings
+- [x] **`Restore-Cursor.cmd`, Rotating Log & Diagnostics Button** — easy recovery & bug reports
 
 ## Shipped in v1.0.1
 

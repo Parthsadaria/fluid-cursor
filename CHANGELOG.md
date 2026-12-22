@@ -2,6 +2,29 @@
 
 All notable updates to **Fluid Cursor**.
 
+## v1.1.0 — Reliability, System Transitions & QoL
+
+### Safety & Stability
+- **Hang detection in watchdog:** 16-byte named shared-memory heartbeat (`Local\FluidCursorHB_<pid>`) — if the UI freezes for >4s (and isn't suspended/paused), the watchdog restores the normal Windows cursor automatically
+- **Obeys `CURSOR_SUPPRESSED`:** hides the dart during pen/touch input in addition to `CURSOR_SHOWING` off
+- **System transition hooks** ([system_events.py](fluid_cursor/system_events.py)): lock/unlock & RDP (`WTSRegisterSessionNotification`), sleep/resume (`WM_POWERBROADCAST`), display dock/undock (`WM_DISPLAYCHANGE`), Windows theme/pointer-size changes (`WM_SETTINGCHANGE`), UAC secure desktop (`EVENT_SYSTEM_DESKTOPSWITCH`), and logoff/shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`)
+- **Fullscreen, RDP & Shell flyout auto-yield:** yields with real `SW_HIDE` on exclusive fullscreen (`SHQueryUserNotificationState`), remote desktop (`SM_REMOTESESSION`), and Start/Search flyouts (`StartMenuExperienceHost.exe`, `SearchHost.exe`, `ShellExperienceHost.exe`)
+- **Single-instance named mutex:** launching `FluidCursor.exe` a second time opens Settings instead of killing the running cursor
+- **Separate Pause hotkey:** **`Ctrl + Alt + P`** pauses/resumes without quitting (great for screen sharing), distinct from **`Ctrl + Alt + Q`** panic reset
+- **`Restore-Cursor.cmd`** generated automatically inside release builds
+
+### Performance & Hardening
+- **Raw Input (`WM_INPUT`) wake** with slower 64 ms idle fallback poll (still works over elevated windows)
+- **Battery saver mode (`GetSystemPowerStatus`):** cuts blur passes from 6 to 2 and caps at 60 fps when Battery Saver is active
+- **Cheaper blur:** skips all blur passes below `0.04` blur intensity
+- **Settings bridge hardening:** validates `Host` header against `127.0.0.1:<port>`, focuses an already-open Settings window, and stops the loopback server if the page heartbeat stops for 14s
+
+### Polish & Accessibility
+- **First-run Welcome Screen:** pick a starter feel (`Snappy`, `Liquid`, `Subtle`) and theme (`Dark`, `Light`, `Frost`, `Accent`), see **`Ctrl+Alt+Q`** emergency reset, **`Ctrl+Alt+P`** pause hotkey, and where Settings lives (re-open anytime with `--welcome`)
+- **Per-App Profiles (`App Rules`):** upgrade the Ignore List so each app or tab title can use a temporary profile (`Native`, `Still` zero-stretch for Figma/Photoshop, `Spotlight` for PowerPoint/OBS, `Snappy`, `Liquid`, or `Subtle`) without overwriting your saved settings. Legacy `ignore_apps` migrates automatically!
+- **Diagnostics button & rotating log:** `Diagnostics` link in the Settings footer copies Windows build, monitors, DPI, runtime flags, and the last 25 log lines to the clipboard
+- **Respects Windows accessibility settings:** honors reduced animations (`SPI_GETCLIENTAREAANIMATION`) and pointer size (`CursorSize`)
+
 ## v1.0.1 — New 2-Column Settings Studio, Custom Colors & Update Check
 
 Windows 64-bit release (`FluidCursor-v1.0.1-win64.zip`).

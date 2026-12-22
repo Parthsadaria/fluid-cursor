@@ -92,7 +92,7 @@ class FluidCursorTray(QSystemTrayIcon):
         self._status_act = self._add_action(m, "Fluid Cursor: Active")
         self._status_act.setEnabled(False)
 
-        self._pause_act = self._add_action(m, "Pause Fluid Cursor")
+        self._pause_act = self._add_action(m, "Pause Fluid Cursor (Ctrl+Alt+P)")
         self._pause_act.triggered.connect(self._on_toggle_pause)
 
         self._settings_act = self._add_action(m, "Open Settings…")
@@ -205,7 +205,9 @@ class FluidCursorTray(QSystemTrayIcon):
         self._status_act.setText(
             f"Status: {'Paused' if paused else 'Active'} ({self.overlay.physics.active_state})"
         )
-        self._pause_act.setText("Resume Fluid Cursor" if paused else "Pause Fluid Cursor")
+        self._pause_act.setText(
+            "Resume Fluid Cursor (Ctrl+Alt+P)" if paused else "Pause Fluid Cursor (Ctrl+Alt+P)"
+        )
 
         for name, act in self._theme_actions.items():
             act.setChecked(cfg.theme == name)

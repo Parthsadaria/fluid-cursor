@@ -1,9 +1,12 @@
 import ctypes
 from ctypes import wintypes
+import mmap
 import os
+import struct
 import subprocess
 import sys
 import time
+import winreg
 
 # ---------------------------------------------------------------------------
 # Win32 API Setup (32-bit & 64-bit safe)
@@ -18,6 +21,10 @@ try:
     shcore = ctypes.WinDLL("shcore", use_last_error=True)
 except OSError:
     shcore = None
+try:
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+except OSError:
+    shell32 = None
 
 HCURSOR = wintypes.HANDLE
 
@@ -33,10 +40,32 @@ SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
 
 SPI_SETCURSORS = 0x0057
+SPI_GETCLIENTAREAANIMATION = 0x1042
 CREATE_NO_WINDOW = 0x08000000
+CREATE_NEW_PROCESS_GROUP = 0x00000200
 CURSOR_SHOWING = 0x00000001
+CURSOR_SUPPRESSED = 0x00000002
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_P = 0x50
 VK_LBUTTON = 0x01
 VK_RBUTTON = 0x02
+SM_REMOTESESSION = 0x1000
+SW_HIDE = 0
+QUNS_RUNNING_D3D_FULL_SCREEN = 3
+QUNS_PRESENTATION_MODE = 4
+SHELL_FLYOUT_EXES = frozenset(
+    {
+        "startmenuexperiencehost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "shellexperiencehost.exe",
+    }
+)
+SINGLE_INSTANCE_MUTEX_NAME = "Local\\FluidCursorSingleInstance"
+OPEN_SETTINGS_EVENT_NAME = "Local\\FluidCursorOpenSettings"
+ERROR_ALREADY_EXISTS = 183
+EVENT_MODIFY_STATE = 0x0002
 GA_ROOT = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MONITOR_DEFAULTTONEAREST = 2
@@ -222,9 +251,190 @@ if _GetDpiForMonitor is not None:
     ]
     _GetDpiForMonitor.restype = ctypes.c_long
 
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_ubyte),
+        ("BatteryFlag", ctypes.c_ubyte),
+        ("BatteryLifePercent", ctypes.c_ubyte),
+        ("SystemStatusFlag", ctypes.c_ubyte),
+        ("BatteryLifeTime", wintypes.DWORD),
+        ("BatteryFullLifeTime", wintypes.DWORD),
+    ]
+
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.GetSystemMetrics.restype = ctypes.c_int
+
+kernel32.GetSystemPowerStatus.argtypes = [ctypes.POINTER(_SYSTEM_POWER_STATUS)]
+kernel32.GetSystemPowerStatus.restype = wintypes.BOOL
+
+kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateMutexW.restype = wintypes.HANDLE
+
+kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateEventW.restype = wintypes.HANDLE
+
+kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.OpenEventW.restype = wintypes.HANDLE
+
+kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+kernel32.SetEvent.restype = wintypes.BOOL
+
+_SHQueryUserNotificationState = (
+    getattr(shell32, "SHQueryUserNotificationState", None) if shell32 is not None else None
+)
+if _SHQueryUserNotificationState is not None:
+    _SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
+    _SHQueryUserNotificationState.restype = ctypes.c_long
+
 
 def restore_system_cursors() -> None:
     user32.SystemParametersInfoW(SPI_SETCURSORS, 0, None, 0)
+
+
+def hide_window_hard(hwnd: int) -> None:
+    """Explicitly calls ShowWindow(SW_HIDE) so transparent topmost overlays stop compositing."""
+    if hwnd:
+        user32.ShowWindow(hwnd, SW_HIDE)
+
+
+def is_remote_session() -> bool:
+    try:
+        return user32.GetSystemMetrics(SM_REMOTESESSION) != 0
+    except Exception:
+        return False
+
+
+def is_exclusive_fullscreen() -> bool:
+    if _SHQueryUserNotificationState is None:
+        return False
+    state = ctypes.c_int(0)
+    try:
+        if _SHQueryUserNotificationState(ctypes.byref(state)) == 0:
+            return state.value in (QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE)
+    except Exception:
+        pass
+    return False
+
+
+def is_battery_saver_on() -> bool:
+    sps = _SYSTEM_POWER_STATUS()
+    try:
+        if kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
+            return sps.SystemStatusFlag == 1
+    except Exception:
+        pass
+    return False
+
+
+def is_shell_flyout_foreground(overlay_hwnd: int) -> bool:
+    """Backup check for Start Menu / Search / Shell flyouts when GetWindowBand fails."""
+    fg = user32.GetForegroundWindow()
+    if not fg or int(fg) == overlay_hwnd:
+        return False
+    _, exe = _read_window_title_and_exe(int(fg))
+    return exe in SHELL_FLYOUT_EXES
+
+
+def is_pause_hotkey_down() -> bool:
+    return (
+        (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+        and (user32.GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+        and (user32.GetAsyncKeyState(VK_P) & 0x8000) != 0
+    )
+
+
+def get_windows_accessibility_prefs() -> tuple[bool, float]:
+    """Returns (animations_enabled, pointer_size_multiplier)."""
+    animations_on = True
+    try:
+        val = wintypes.BOOL(True)
+        if user32.SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(val), 0
+        ):
+            animations_on = bool(val.value)
+    except Exception:
+        pass
+
+    size_mul = 1.0
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility", 0, winreg.KEY_READ
+        ) as k:
+            raw, _ = winreg.QueryValueEx(k, "CursorSize")
+            sz = int(raw)
+            if sz > 1:
+                size_mul = max(1.0, min(2.0, 1.0 + (sz - 1) * 0.25))
+    except OSError:
+        pass
+    return animations_on, size_mul
+
+
+class SingleInstanceGuard:
+    """Named mutex + event so a second launch opens Settings instead of killing the cursor."""
+
+    def __init__(self) -> None:
+        self._mutex = kernel32.CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX_NAME)
+        self.already_running = kernel32.GetLastError() == ERROR_ALREADY_EXISTS
+        self._open_event = kernel32.CreateEventW(
+            None, False, False, OPEN_SETTINGS_EVENT_NAME
+        )
+
+    def poll_open_settings_signal(self) -> bool:
+        if not self._open_event:
+            return False
+        return kernel32.WaitForSingleObject(self._open_event, 0) == 0
+
+    def close(self) -> None:
+        if self._open_event:
+            kernel32.CloseHandle(self._open_event)
+            self._open_event = None
+        if self._mutex:
+            kernel32.CloseHandle(self._mutex)
+            self._mutex = None
+
+
+def signal_existing_instance() -> bool:
+    h = kernel32.OpenEventW(EVENT_MODIFY_STATE, False, OPEN_SETTINGS_EVENT_NAME)
+    if not h:
+        return False
+    try:
+        return bool(kernel32.SetEvent(h))
+    finally:
+        kernel32.CloseHandle(h)
+
+
+class HeartbeatWriter:
+    """Zero-disk-I/O 16-byte named shared memory (<dd: unix_time, suspended_flag>)."""
+
+    def __init__(self, pid: int | None = None) -> None:
+        self.pid = os.getpid() if pid is None else int(pid)
+        self.tag = f"Local\\FluidCursorHB_{self.pid}"
+        self._mm: mmap.mmap | None = None
+        try:
+            self._mm = mmap.mmap(-1, 16, tagname=self.tag, access=mmap.ACCESS_WRITE)
+            self.beat(suspended=False)
+        except OSError:
+            self._mm = None
+
+    def beat(self, suspended: bool = False) -> None:
+        if self._mm is None:
+            return
+        try:
+            self._mm.seek(0)
+            self._mm.write(struct.pack("<dd", time.time(), 1.0 if suspended else 0.0))
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        if self._mm is not None:
+            try:
+                self._mm.close()
+            except Exception:
+                pass
+            self._mm = None
 
 
 def apply_click_through_style(hwnd: int) -> None:
@@ -317,15 +527,15 @@ def _read_window_title_and_exe(hwnd: int) -> tuple[str, str]:
     return title, exe
 
 
-def matches_ignored_window(
-    overlay_hwnd: int, cursor_x: int, cursor_y: int, patterns: list[str]
-) -> bool:
+def match_app_rule(
+    overlay_hwnd: int, cursor_x: int, cursor_y: int, rules: list[dict[str, str]]
+) -> tuple[str, str] | None:
     """
-    Matches user ignore patterns against the window under the cursor (title + exe).
-    Browser window titles include the active website/tab name (e.g. 'Figma', 'Excalidraw').
+    Matches per-app rules against the window under cursor (title + exe).
+    Returns (pattern, profile) for the first match, or None.
     """
-    if not patterns:
-        return False
+    if not rules:
+        return None
 
     under = user32.WindowFromPoint(wintypes.POINT(int(cursor_x), int(cursor_y)))
     target_hwnd = 0
@@ -339,16 +549,29 @@ def matches_ignored_window(
             target_hwnd = int(fg)
 
     if not target_hwnd:
-        return False
+        return None
 
     title, exe = _read_window_title_and_exe(target_hwnd)
     if not title and not exe:
-        return False
+        return None
 
-    for pat in patterns:
-        if pat in title or pat in exe:
-            return True
-    return False
+    for rule in rules:
+        pat = rule.get("pattern", "")
+        if pat and (pat in title or pat in exe):
+            return pat, rule.get("profile", "ignore")
+    return None
+
+
+def matches_ignored_window(
+    overlay_hwnd: int, cursor_x: int, cursor_y: int, patterns: list[str]
+) -> bool:
+    """Backward-compatible wrapper checking plain ignore patterns."""
+    return match_app_rule(
+        overlay_hwnd,
+        cursor_x,
+        cursor_y,
+        [{"pattern": p, "profile": "ignore"} for p in patterns],
+    ) is not None
 
 
 def get_mouse_buttons() -> tuple[bool, bool]:
@@ -455,7 +678,10 @@ def end_high_res_timer() -> None:
 WATCHDOG_SCRIPT = r"""
 import ctypes
 from ctypes import wintypes
+import mmap
+import struct
 import sys
+import time
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -468,6 +694,7 @@ SPI_SETCURSORS = 0x0057
 VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_Q = 0x51
+HANG_TIMEOUT_S = 4.0
 
 k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 k32.OpenProcess.restype = wintypes.HANDLE
@@ -506,6 +733,13 @@ h_parent = k32.OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, False, pid)
 if not h_parent:
     h_parent = k32.OpenProcess(SYNCHRONIZE, False, pid)
 
+hb = None
+try:
+    hb = mmap.mmap(-1, 16, tagname=f"Local\\FluidCursorHB_{pid}", access=mmap.ACCESS_READ)
+except Exception:
+    hb = None
+restored_for_hang = False
+
 try:
     if h_parent:
         while True:
@@ -515,10 +749,25 @@ try:
                 restore()
                 k32.TerminateProcess(h_parent, 0)
                 break
+            if hb is not None:
+                try:
+                    hb.seek(0)
+                    last_beat, suspended = struct.unpack("<dd", hb.read(16))
+                    age = time.time() - last_beat
+                    if suspended < 0.5 and last_beat > 0 and age > HANG_TIMEOUT_S:
+                        if not restored_for_hang:
+                            restore()
+                            restored_for_hang = True
+                    elif age < 1.5:
+                        restored_for_hang = False
+                except Exception:
+                    pass
     else:
         sys.stdin.read()
 finally:
     restore()
+    if hb is not None:
+        hb.close()
     if h_parent:
         k32.CloseHandle(h_parent)
 """
@@ -532,6 +781,7 @@ def run_watchdog_loop(parent_pid: int) -> None:
     VK_CONTROL = 0x11
     VK_MENU = 0x12
     VK_Q = 0x51
+    HANG_TIMEOUT_S = 4.0
 
     def _panic_down() -> bool:
         return (
@@ -545,6 +795,13 @@ def run_watchdog_loop(parent_pid: int) -> None:
     if not h_parent:
         h_parent = kernel32.OpenProcess(SYNCHRONIZE, False, parent_pid)
 
+    hb = None
+    try:
+        hb = mmap.mmap(-1, 16, tagname=f"Local\\FluidCursorHB_{parent_pid}", access=mmap.ACCESS_READ)
+    except Exception:
+        hb = None
+    restored_for_hang = False
+
     try:
         if h_parent:
             while True:
@@ -554,10 +811,25 @@ def run_watchdog_loop(parent_pid: int) -> None:
                     restore_system_cursors()
                     kernel32.TerminateProcess(h_parent, 0)
                     break
+                if hb is not None:
+                    try:
+                        hb.seek(0)
+                        last_beat, suspended = struct.unpack("<dd", hb.read(16))
+                        age = time.time() - last_beat
+                        if suspended < 0.5 and last_beat > 0 and age > HANG_TIMEOUT_S:
+                            if not restored_for_hang:
+                                restore_system_cursors()
+                                restored_for_hang = True
+                        elif age < 1.5:
+                            restored_for_hang = False
+                    except Exception:
+                        pass
         else:
             sys.stdin.read()
     finally:
         restore_system_cursors()
+        if hb is not None:
+            hb.close()
         if h_parent:
             kernel32.CloseHandle(h_parent)
 
@@ -603,9 +875,10 @@ class SafeSystemCursorManager:
             return True, "arrow", False, 0
 
         visible = (self._cursor_info.flags & CURSOR_SHOWING) != 0
+        suppressed = (self._cursor_info.flags & CURSOR_SUPPRESSED) != 0
         h_val = int(self._cursor_info.hCursor) if self._cursor_info.hCursor else 0
 
-        if not visible or h_val == 0:
+        if not visible or suppressed or h_val == 0:
             return False, "arrow", False, h_val
 
         state = self._handle_to_state.get(h_val)
@@ -638,7 +911,7 @@ class SafeSystemCursorManager:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    creationflags=CREATE_NO_WINDOW,
+                    creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
                 )
                 time.sleep(0.03)
                 if proc.poll() is None:

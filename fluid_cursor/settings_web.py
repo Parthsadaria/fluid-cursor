@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -17,6 +19,41 @@ import webbrowser
 from . import __version__
 from .states import list_states
 from .updater import format_bytes
+
+
+WINDOW_TITLE = "Fluid Cursor — Settings"
+HEARTBEAT_TIMEOUT_S = 14.0
+
+
+def _focus_existing_settings_window() -> bool:
+    """Attempts to bring an already-open Settings window to front instead of spawning a duplicate."""
+    try:
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        found: list[int] = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _enum(hwnd, _lparam) -> bool:
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            ln = u32.GetWindowTextLengthW(hwnd)
+            if ln <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(ln + 1)
+            u32.GetWindowTextW(hwnd, buf, ln + 1)
+            if WINDOW_TITLE in buf.value:
+                found.append(int(hwnd))
+                return False
+            return True
+
+        u32.EnumWindows(WNDENUMPROC(_enum), 0)
+        if not found:
+            return False
+        hwnd = wintypes.HWND(found[0])
+        u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
 
 
 def _ui_dir() -> Path:
@@ -60,7 +97,8 @@ class WebSettingsServer:
         if tab:
             self._pending_tab = tab
         if self.is_running:
-            self._launch_window(self._build_url())
+            if not _focus_existing_settings_window():
+                self._launch_window(self._build_url())
             return
 
         self._last_ping = time.monotonic()
@@ -150,6 +188,13 @@ class WebSettingsServer:
             def log_message(self, fmt, *args) -> None:
                 return
 
+            def _valid_host(self) -> bool:
+                host = (self.headers.get("Host") or "").strip().lower()
+                if not host:
+                    return False
+                port = parent._server.server_address[1] if parent._server else 0
+                return host in (f"127.0.0.1:{port}", f"localhost:{port}")
+
             def _authorized(self, query: dict[str, list[str]]) -> bool:
                 tok = self.headers.get("X-Token") or (query.get("token", [""])[0])
                 return secrets.compare_digest(tok, parent._token)
@@ -164,8 +209,18 @@ class WebSettingsServer:
                 self.wfile.write(raw)
 
             def do_GET(self) -> None:
+                if not self._valid_host():
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
+                if parsed.path == "/api/ping":
+                    if not self._authorized(query):
+                        self.send_error(HTTPStatus.FORBIDDEN)
+                        return
+                    parent._last_ping = time.monotonic()
+                    self._send_json({"ok": True})
+                    return
                 if parsed.path == "/api/state":
                     if not self._authorized(query):
                         self.send_error(HTTPStatus.FORBIDDEN)
@@ -189,6 +244,9 @@ class WebSettingsServer:
                 self.wfile.write(body)
 
             def do_POST(self) -> None:
+                if not self._valid_host():
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
                 parsed = urlparse(self.path)
                 query = parse_qs(parsed.query)
                 if not self._authorized(query):
@@ -220,8 +278,18 @@ class WebSettingsServer:
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._running = True
+        self._last_ping = time.monotonic()
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
+        threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    def _watchdog_loop(self) -> None:
+        """Stops the loopback server if the page heartbeat stops (e.g. crashed browser)."""
+        while self._running:
+            time.sleep(2.0)
+            if self._running and (time.monotonic() - self._last_ping) > HEARTBEAT_TIMEOUT_S:
+                self.stop()
+                return
 
     def stop_soon(self) -> None:
         time.sleep(0.25)
