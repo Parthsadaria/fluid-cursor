@@ -6,13 +6,13 @@ import traceback
 
 import time
 from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QCursor, QPainter, QPen, QRadialGradient
+from PyQt6.QtGui import QBrush, QColor, QCursor, QImage, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from .config import CONFIG_PATH, THEMES, CursorConfig
 from .cursor_signatures import CursorSignatureMatcher
 from .diagnostics import build_diagnostics_report, log_event
-from .geometry import closed_catmull_rom_path
+from .geometry import closed_catmull_rom_path, closed_catmull_rom_path_xy
 from .physics import FluidPhysicsEngine
 from .startup import disable_startup, enable_startup, get_startup_status
 from .states import list_states
@@ -33,6 +33,7 @@ from .win32_safety import (
     is_battery_saver_on,
     is_exclusive_fullscreen,
     is_higher_band_obstructing,
+    is_occluded_by_upper_window,
     is_pause_hotkey_down,
     is_remote_session,
     is_shell_flyout_foreground,
@@ -99,6 +100,31 @@ class FluidCursorOverlay(QWidget):
         self._timer_interval_ms = 8
         self._idle_ticks = 0
         self._in_idle_throttle = False
+        self._last_hb_t = 0.0
+        self._last_policy_t = 0.0
+        self._last_fs_t = 0.0
+        self._last_power_t = 0.0
+        self._last_hotkey_t = 0.0
+        self._last_topmost_t = 0.0
+        self._last_cursor_swap_t = 0.0
+        self._console_logs = False
+        self._dbg_last_report_t = 0.0
+        self._dbg_last_tick_t = 0.0
+        self._dbg_ticks = 0
+        self._dbg_paints = 0
+        self._dbg_tick_sum = 0.0
+        self._dbg_tick_max = 0.0
+        self._dbg_paint_sum = 0.0
+        self._dbg_paint_max = 0.0
+        self._dbg_last_paint_ms = 0.0
+        self._dbg_yield_reason = "-"
+        self._cached_static_path = None
+        self._cached_static_key: tuple | None = None
+        self._cached_sprite: QImage | None = None
+        self._cached_sprite_key: tuple | None = None
+        self._cached_sprite_half = 48
+        self._styled_hwnd = 0
+        self._last_visual_state = ""
         self._update_info = None
         self._update_checking = False
         self._notified_update_ver = ""
@@ -122,13 +148,18 @@ class FluidCursorOverlay(QWidget):
         self._shadow_pen = QPen()
         self._shadow_brush = QColor()
         self._outline_pen = QPen()
+        self._outline_color = QColor()
         self._fill_color = QColor()
         self._blur_outline_pen = QPen()
+        self._blur_outline_color = QColor()
         self._blur_fill_color = QColor()
         self._ripple_pen = QPen()
         self._ripple_edge_pen = QPen()
         self._spinner_track_pen = QPen()
+        self._spinner_track_color = QColor()
         self._spinner_arc_pen = QPen()
+        self._spinner_arc_color = QColor()
+        self._spinner_badge_fill = QColor()
         self._halo_brush: QBrush | None = None
         self._halo_cache_key: tuple | None = None
         self._halo_radius_px = 0.0
@@ -143,6 +174,8 @@ class FluidCursorOverlay(QWidget):
 
         self._refresh_monitor_dpi(init_pos, force=True, immediate=True)
         self._apply_theme_and_scale()
+        # Pre-warm HiDPI static sprite + one curved blob/blur frame so frame 1 & flick 1 don't hitch.
+        self._warmup_render_paths()
         self._move_centered(init_pos, verify_alignment=True)
 
         app = QApplication.instance()
@@ -174,6 +207,7 @@ class FluidCursorOverlay(QWidget):
         self._idle_ticks = 0
         if self._in_idle_throttle:
             self._in_idle_throttle = False
+            self._timer.setTimerType(Qt.TimerType.PreciseTimer)
             self._timer.setInterval(self._active_timer_interval())
 
     def _active_timer_interval(self) -> int:
@@ -287,14 +321,57 @@ class FluidCursorOverlay(QWidget):
             if (dx != 0 or dy != 0) and abs(dx) <= 6 and abs(dy) <= 6:
                 self.move(self.x() + dx, self.y() + dy)
 
+    def _warmup_render_paths(self) -> None:
+        s = self._effective_scale()
+        self._get_static_sprite(s)
+        try:
+            warm_img = QImage(96, 96, QImage.Format.Format_ARGB32_Premultiplied)
+            warm_img.fill(0)
+            p = QPainter(warm_img)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.translate(48, 48)
+            ox, oy, _, _ = self.physics.compute_render_xy()
+            path = closed_catmull_rom_path_xy(ox, oy)
+            p.setPen(self._blur_outline_pen)
+            p.setBrush(self._blur_fill_color)
+            p.drawPath(path)
+            p.setPen(self._shadow_pen)
+            p.setBrush(self._shadow_brush)
+            p.drawPath(path)
+            p.setPen(self._outline_pen)
+            p.setBrush(self._fill_color)
+            p.drawPath(path)
+            p.end()
+        except Exception:
+            pass
+
+    def enable_console_logs(self, enabled: bool = True) -> None:
+        self._console_logs = bool(enabled)
+        now_m = time.monotonic()
+        self._dbg_last_report_t = now_m
+        self._dbg_last_tick_t = now_m
+        if self._console_logs:
+            self._dbg_print(
+                f"Live console logs ON | dpi={self._current_dpi_x} dpr={self.devicePixelRatioF():.2f} "
+                f"hz={self._current_refresh_hz:.0f} theme={self.cfg.theme} scale={self.cfg.cursor_scale:.2f}"
+            )
+
+    def _dbg_print(self, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        try:
+            print(f"[{ts}] {msg}", flush=True)
+        except Exception:
+            pass
+
     def _refresh_monitor_dpi(
-        self, pos: QPoint, force: bool = False, immediate: bool = False
+        self, pos: QPoint, force: bool = False, immediate: bool = False, phys_pos: tuple[int, int] | None = None
     ) -> None:
-        h_mon = get_monitor_handle_at(pos.x(), pos.y())
+        qpx, qpy = phys_pos if phys_pos is not None else (pos.x(), pos.y())
+        h_mon = get_monitor_handle_at(qpx, qpy)
         if not force and h_mon == self._last_hmonitor and h_mon != 0:
             return
 
-        _, dpi_x, _ = get_monitor_dpi_at(pos.x(), pos.y(), mode=self.cfg.dpi_mode)
+        _, dpi_x, _ = get_monitor_dpi_at(qpx, qpy, mode=self.cfg.dpi_mode)
         screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
         qt_dpr = float(screen.devicePixelRatio()) if screen else 1.0
         hz = float(screen.refreshRate()) if (screen and screen.refreshRate() > 20) else 60.0
@@ -328,6 +405,10 @@ class FluidCursorOverlay(QWidget):
         if force or immediate:
             self._move_centered(pos, verify_alignment=True)
         self._rebuild_halo_cache()
+        if self._console_logs:
+            self._dbg_print(
+                f"DPI -> {dpi_x} (dpr={qt_dpr:.2f}, hz={hz:.0f}, factor={target_factor:.2f}, interval={new_interval}ms)"
+            )
 
     def _rebuild_halo_cache(self) -> None:
         s = self._effective_scale()
@@ -353,6 +434,7 @@ class FluidCursorOverlay(QWidget):
         self._fill_color = QColor(*palette["fill"])
         self._base_outline_rgba = palette["outline"]
         self._base_fill_rgba = palette["fill"]
+        self._base_shadow_rgba = palette["shadow"]
         self._base_ripple_rgba = palette["ripple"]
 
         sh = palette["shadow"]
@@ -360,24 +442,26 @@ class FluidCursorOverlay(QWidget):
             QColor(*sh),
             2.8 * s,
             Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
+            Qt.PenCapStyle.FlatCap,
+            Qt.PenJoinStyle.BevelJoin,
         )
         self._shadow_brush = QColor(sh[0], sh[1], sh[2], int(sh[3] * 0.7))
 
+        self._outline_color = QColor(*self._base_outline_rgba)
         self._outline_pen = QPen(
-            QColor(*self._base_outline_rgba),
+            self._outline_color,
             2.15 * s,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
             Qt.PenJoinStyle.RoundJoin,
         )
+        self._blur_outline_color = QColor(*self._base_outline_rgba)
         self._blur_outline_pen = QPen(
-            QColor(*self._base_outline_rgba),
-            2.6 * s,
+            self._blur_outline_color,
+            2.4 * s,
             Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
+            Qt.PenCapStyle.FlatCap,
+            Qt.PenJoinStyle.BevelJoin,
         )
         self._blur_fill_color = QColor(*self._base_fill_rgba)
         self._ripple_pen = QPen(
@@ -394,27 +478,33 @@ class FluidCursorOverlay(QWidget):
             Qt.PenCapStyle.RoundCap,
             Qt.PenJoinStyle.RoundJoin,
         )
+        self._spinner_track_color = QColor(*self._base_outline_rgba)
         self._spinner_track_pen = QPen(
-            QColor(*self._base_outline_rgba),
+            self._spinner_track_color,
             1.75 * s,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
         )
+        self._spinner_arc_color = QColor(*self._base_outline_rgba)
         self._spinner_arc_pen = QPen(
-            QColor(*self._base_outline_rgba),
+            self._spinner_arc_color,
             2.05 * s,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
         )
+        self._spinner_badge_fill = QColor(*self._base_fill_rgba)
+        self._cached_static_key = None
+        self._cached_static_path = None
+        self._cached_sprite_key = None
+        self._cached_sprite = None
         self._rebuild_halo_cache()
 
     def _resume_overlay_at(self, pos: QPoint) -> None:
         self.physics.reset_trail(pos)
-        self._refresh_monitor_dpi(pos, force=True)
-        self._move_centered(pos, verify_alignment=True)
+        self._refresh_monitor_dpi(pos, force=False)
+        self._move_centered(pos, verify_alignment=False)
         self.show()
-        ensure_window_topmost(int(self.winId()))
-        self.repaint()
+        self.update()
 
     # -----------------------------------------------------------------------
     # Shared Actions (auto-saved immediately for Settings Window, Tray & CLI)
@@ -1042,8 +1132,10 @@ class FluidCursorOverlay(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         hwnd = int(self.winId())
-        apply_click_through_style(hwnd)
-        ensure_window_topmost(hwnd)
+        if hwnd != self._styled_hwnd:
+            self._styled_hwnd = hwnd
+            apply_click_through_style(hwnd)
+            ensure_window_topmost(hwnd)
 
     def _process_commands(self) -> None:
         while True:
@@ -1239,81 +1331,140 @@ class FluidCursorOverlay(QWidget):
 
     def _safe_tick(self) -> None:
         try:
-            self._heartbeat.beat(suspended=self._system_suspended or self._paused)
+            t_enter = time.perf_counter()
+            now_m = time.monotonic()
+            dbg = self._console_logs
+            gap_ms = 0.0
+            pol_ms = poll_ms = phys_ms = move_ms = 0.0
+            self._dbg_last_paint_ms = 0.0
+            if dbg:
+                gap_ms = (now_m - self._dbg_last_tick_t) * 1000.0 if self._dbg_last_tick_t > 0.0 else 0.0
+                self._dbg_last_tick_t = now_m
+
+            if (now_m - self._last_hb_t) >= 0.25:
+                self._last_hb_t = now_m
+                self._heartbeat.beat(suspended=self._system_suspended or self._paused)
             self._process_commands()
 
             # Check single-instance "open settings" signal from a second launch
             if self._instance_guard is not None and self._instance_guard.poll_open_settings_signal():
                 self.open_settings()
 
-            # Separate global Pause/Resume hotkey (Ctrl+Alt+P) — works even while paused
-            p_down = is_pause_hotkey_down()
-            if p_down and not self._pause_hotkey_was_down:
-                self.toggle_pause()
-                log_event(f"Pause hotkey toggled; paused={self._paused}.")
-            self._pause_hotkey_was_down = p_down
+            self._frame_count += 1
+
+            # Separate global Pause/Resume hotkey (Ctrl+Alt+P) — wall-clock throttled (~25 Hz)
+            if (now_m - self._last_hotkey_t) >= 0.04:
+                self._last_hotkey_t = now_m
+                p_down = is_pause_hotkey_down()
+                if p_down and not self._pause_hotkey_was_down:
+                    self.toggle_pause()
+                    log_event(f"Pause hotkey toggled; paused={self._paused}.")
+                    if dbg:
+                        self._dbg_print(f"Hotkey pause toggled -> paused={self._paused}")
+                self._pause_hotkey_was_down = p_down
 
             if self._paused or self._system_suspended:
                 return
 
             hwnd = int(self.winId())
             pos = QCursor.pos()
-            self._frame_count += 1
 
-            # Battery saver & remote session check (~every 2s)
-            if self._frame_count % 120 == 0:
+            # Battery saver & remote session check (~every 1.5s)
+            if (now_m - self._last_power_t) >= 1.5:
+                self._last_power_t = now_m
                 new_bs = is_battery_saver_on()
                 if new_bs != self._battery_saver:
                     self._battery_saver = new_bs
+                    if dbg:
+                        self._dbg_print(f"battery_saver -> {new_bs}")
                     if not self._in_idle_throttle:
                         self._timer.setInterval(self._active_timer_interval())
                 self._remote_session = is_remote_session()
 
-            # 1. Native-cursor yield (higher-band OS window, Start/Search flyout, fullscreen, RDP, or ignored app)
-            if self._frame_count % 5 == 0:
-                fs_yield = self.cfg.yield_fullscreen and (
-                    self._remote_session or is_exclusive_fullscreen()
-                )
-                obstructed = (
-                    not fs_yield
-                    and (
-                        is_higher_band_obstructing(hwnd, pos.x(), pos.y())
-                        or is_shell_flyout_foreground(hwnd)
-                    )
-                )
+            # 2. Poll OS cursor visibility, standard state, custom HCURSOR, and exact physical coords
+            t_p0 = time.perf_counter() if dbg else 0.0
+            os_visible, os_state, is_custom, h_cursor = self._cursor_mgr.poll_os_cursor_ex()
+            px, py = self._cursor_mgr.last_phys_pos
+            if px == 0 and py == 0:
+                px, py = pos.x(), pos.y()
+            left_down, right_down = get_mouse_buttons()
+            if dbg:
+                poll_ms = (time.perf_counter() - t_p0) * 1000.0
+
+            # 1. Native-cursor yield (higher-band OS window, taskbar occlusion, fullscreen/RDP)
+            if (now_m - self._last_policy_t) >= 0.05:
+                t_pol0 = time.perf_counter() if dbg else 0.0
+                self._last_policy_t = now_m
+                reason = ""
+                if self.cfg.yield_fullscreen and (now_m - self._last_fs_t) >= 0.45:
+                    self._last_fs_t = now_m
+                    fs_yield = self._remote_session or is_exclusive_fullscreen()
+                elif not self.cfg.yield_fullscreen:
+                    fs_yield = False
+                else:
+                    fs_yield = self._yield_remote_or_fs
+                if fs_yield:
+                    reason = "remote" if self._remote_session else "fullscreen"
+
+                obstructed = False
+                if not fs_yield:
+                    if is_higher_band_obstructing(hwnd, px, py):
+                        obstructed = True
+                        reason = "higher_band"
+                    elif is_shell_flyout_foreground(hwnd):
+                        obstructed = True
+                        reason = "shell_flyout"
+                    elif is_occluded_by_upper_window(hwnd, px, py):
+                        ensure_window_topmost(hwnd)
+                        if is_occluded_by_upper_window(hwnd, px, py):
+                            obstructed = True
+                            reason = "occluded"
+
                 matched_rule = (
-                    match_app_rule(hwnd, pos.x(), pos.y(), self.cfg.app_rules)
+                    match_app_rule(hwnd, px, py, self.cfg.app_rules)
                     if (not fs_yield and not obstructed and self.cfg.app_rules)
                     else None
                 )
                 ignored = matched_rule is not None and matched_rule[1] == "ignore"
+                if ignored:
+                    reason = f"rule:{matched_rule[0]}"
                 if matched_rule is not None and matched_rule[1] != "ignore":
                     pat, prof = matched_rule
                     if self._active_app_rule is None or self._active_app_rule["pattern"] != pat or self._active_app_rule["profile"] != prof:
                         self._active_app_rule = {"pattern": pat, "profile": prof}
                         self.physics.set_runtime_override(APP_PROFILE_OVERRIDES.get(prof))
+                        if dbg:
+                            self._dbg_print(f"app_rule ON: {pat} -> {prof}")
                 elif self._active_app_rule is not None:
+                    if dbg:
+                        self._dbg_print(f"app_rule OFF: {self._active_app_rule['pattern']}")
                     self._active_app_rule = None
                     self.physics.set_runtime_override(None)
                 should_yield_native = fs_yield or obstructed or ignored
                 self._yield_remote_or_fs = fs_yield
+                if dbg:
+                    pol_ms = (time.perf_counter() - t_pol0) * 1000.0
                 if should_yield_native and not self._yield_native_cursor:
                     self._yield_native_cursor = True
                     self._yield_custom_cursor = False
-                    self._hard_hide_overlay()
+                    self._last_cursor_swap_t = now_m
+                    self._dbg_yield_reason = reason or "native"
+                    if dbg:
+                        self._dbg_print(f"yield_native ON ({self._dbg_yield_reason}) -> SPI_SETCURSORS")
+                    self.hide()
                     self._cursor_mgr.restore()
                     return
-                elif not should_yield_native and self._yield_native_cursor:
+                elif not should_yield_native and self._yield_native_cursor and (now_m - self._last_cursor_swap_t) >= 0.16:
                     self._yield_native_cursor = False
+                    self._last_cursor_swap_t = now_m
+                    self._dbg_yield_reason = "-"
+                    if dbg:
+                        self._dbg_print("yield_native OFF -> resume custom dart")
                     if self._cursor_mgr.hide():
                         self._resume_overlay_at(pos)
 
             if self._yield_native_cursor:
                 return
-
-            # 2. Poll OS cursor visibility, standard state, and custom website/app HCURSOR
-            os_visible, os_state, is_custom, h_cursor = self._cursor_mgr.poll_os_cursor_ex()
-            left_down, right_down = get_mouse_buttons()
 
             if self._learn_session is not None:
                 self._step_learn_session(os_visible, is_custom, h_cursor, left_down)
@@ -1328,10 +1479,16 @@ class FluidCursorOverlay(QWidget):
             if self.cfg.auto_hide or self.cfg.yield_fullscreen:
                 if not os_visible and self._os_visible:
                     self._os_visible = False
+                    self._dbg_yield_reason = "os_hidden"
+                    if dbg:
+                        self._dbg_print("OS cursor hidden -> hide overlay")
                     self._hard_hide_overlay()
                     return
                 elif os_visible and not self._os_visible:
                     self._os_visible = True
+                    self._dbg_yield_reason = "-"
+                    if dbg:
+                        self._dbg_print("OS cursor visible -> resume")
                     if not (self.cfg.smart_custom_cursor and is_custom):
                         self._resume_overlay_at(pos)
                 elif not os_visible:
@@ -1341,39 +1498,53 @@ class FluidCursorOverlay(QWidget):
             want_custom_yield = self.cfg.smart_custom_cursor and is_custom
             if want_custom_yield and not self._yield_custom_cursor:
                 self._yield_custom_cursor = True
+                self._dbg_yield_reason = f"custom:0x{h_cursor:x}"
+                if dbg:
+                    self._dbg_print(f"yield_custom ON ({self._dbg_yield_reason})")
                 self._hard_hide_overlay()
                 return
             elif not want_custom_yield and self._yield_custom_cursor:
                 self._yield_custom_cursor = False
+                self._dbg_yield_reason = "-"
+                if dbg:
+                    self._dbg_print("yield_custom OFF -> resume")
                 self._resume_overlay_at(pos)
 
             if self._yield_custom_cursor:
                 return
 
-            # 4. Monitor DPI check (cheap HMONITOR check when moved or every 15 ticks)
+            # 4. Monitor DPI check (cheap HMONITOR check when moved or every ~0.25s)
             moved_since = pos != self.physics.last_pos
-            if moved_since or (self._frame_count % 15 == 0):
-                self._refresh_monitor_dpi(pos)
+            if moved_since or (self._frame_count % 20 == 0):
+                self._refresh_monitor_dpi(pos, phys_pos=(px, py))
 
-            # 5. Keep overlay topmost across focus changes
+            # 5. Keep overlay topmost across focus changes (gentle wall-clock check)
             fg = get_foreground_hwnd()
             if fg != self._last_fg_hwnd:
                 self._last_fg_hwnd = fg
+                self._last_topmost_t = now_m
                 ensure_window_topmost(hwnd)
-            elif self._frame_count % 45 == 0:
+            elif (now_m - self._last_topmost_t) >= 1.5:
+                self._last_topmost_t = now_m
                 ensure_window_topmost(hwnd)
 
+            t_ph0 = time.perf_counter() if dbg else 0.0
             moved, needs_repaint = self.physics.step(
                 pos, os_state, left_down, right_down
             )
+            if dbg:
+                phys_ms = (time.perf_counter() - t_ph0) * 1000.0
             if self.physics.consume_dpi_settled():
                 self._apply_theme_and_scale()
             if moved:
+                t_m0 = time.perf_counter() if dbg else 0.0
                 self._move_centered(pos)
+                if dbg:
+                    move_ms = (time.perf_counter() - t_m0) * 1000.0
             if needs_repaint:
                 self.repaint()
 
-            # Adaptive idle throttle (even slower fallback poll when Raw Input wake is active!)
+            # Adaptive idle throttle (16 ms when idle, instant wake on move/anim)
             if moved or needs_repaint or self._learn_session is not None:
                 self._idle_ticks = 0
                 if self._in_idle_throttle:
@@ -1381,158 +1552,280 @@ class FluidCursorOverlay(QWidget):
                     self._timer.setInterval(self._active_timer_interval())
             else:
                 self._idle_ticks += 1
-                raw_on = self._event_listener is not None and self._event_listener.raw_input_active
-                idle_ms = 64 if raw_on else 16
                 if (
                     not self._in_idle_throttle
                     and self._idle_ticks >= 45
-                    and self._timer.interval() < idle_ms
+                    and self._timer.interval() < 16
                 ):
                     self._in_idle_throttle = True
-                    self._timer.setInterval(idle_ms)
+                    self._timer.setInterval(16)
+
+            if dbg:
+                total_ms = (time.perf_counter() - t_enter) * 1000.0
+                paint_ms = self._dbg_last_paint_ms
+                self._dbg_ticks += 1
+                self._dbg_tick_sum += total_ms
+                if total_ms > self._dbg_tick_max:
+                    self._dbg_tick_max = total_ms
+                if needs_repaint:
+                    self._dbg_paints += 1
+                    self._dbg_paint_sum += paint_ms
+                    if paint_ms > self._dbg_paint_max:
+                        self._dbg_paint_max = paint_ms
+                if total_ms >= 6.5 or (not self._in_idle_throttle and gap_ms >= 18.0):
+                    self._dbg_print(
+                        f"[SPIKE] tick={total_ms:.2f}ms (pol={pol_ms:.2f} poll={poll_ms:.2f} "
+                        f"phys={phys_ms:.2f} move={move_ms:.2f} paint={paint_ms:.2f}) "
+                        f"gap={gap_ms:.1f}ms st={self.physics.active_state} morph={self.physics.blob_morph:.2f}"
+                    )
+                if (now_m - self._dbg_last_report_t) >= 1.0:
+                    dt_rep = max(1e-3, now_m - self._dbg_last_report_t)
+                    self._dbg_last_report_t = now_m
+                    fps = self._dbg_ticks / dt_rep
+                    avg_t = self._dbg_tick_sum / max(1, self._dbg_ticks)
+                    avg_p = self._dbg_paint_sum / max(1, self._dbg_paints)
+                    self._dbg_print(
+                        f"fps={fps:5.1f}  tick={avg_t:.2f}ms (max={self._dbg_tick_max:.2f})  "
+                        f"paint={avg_p:.2f}ms (max={self._dbg_paint_max:.2f})  paints={self._dbg_paints:3d}  "
+                        f"st={self.physics.active_state:11s}  morph={self.physics.blob_morph:.2f}  "
+                        f"dpi={self._current_dpi_x}  yield={self._dbg_yield_reason}"
+                    )
+                    self._dbg_ticks = 0
+                    self._dbg_paints = 0
+                    self._dbg_tick_sum = 0.0
+                    self._dbg_tick_max = 0.0
+                    self._dbg_paint_sum = 0.0
+                    self._dbg_paint_max = 0.0
         except Exception:
             self._fail_safe_abort()
 
+    def _get_static_sprite(self, s: float) -> QImage:
+        phys = self.physics
+        st = phys.active_state
+        op = self.cfg.cursor_opacity
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        key = (
+            st,
+            round(s, 3),
+            round(dpr, 2),
+            self.cfg.theme,
+            self._base_fill_rgba,
+            self._base_outline_rgba,
+            self._base_shadow_rgba,
+            round(op, 3),
+        )
+        if key == self._cached_sprite_key and self._cached_sprite is not None:
+            return self._cached_sprite
+
+        half = max(36, int(math.ceil(34.0 * s)) + 8)
+        self._cached_sprite_half = half
+        size = half * 2
+        px_size = int(math.ceil(size * dpr))
+        img = QImage(px_size, px_size, QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(0)
+
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.translate(half, half)
+        if op < 0.999:
+            p.setOpacity(op)
+
+        bx, by = phys._base_x, phys._base_y
+        path = closed_catmull_rom_path_xy(bx, by)
+        sh_dx, sh_dy = 0.55 * s, 1.2 * s
+        p.translate(sh_dx, sh_dy)
+        p.setPen(self._shadow_pen)
+        p.setBrush(self._shadow_brush)
+        p.drawPath(path)
+        p.translate(-sh_dx, -sh_dy)
+
+        self._outline_color.setAlpha(self._base_outline_rgba[3])
+        self._outline_pen.setColor(self._outline_color)
+        p.setPen(self._outline_pen)
+        p.setBrush(self._fill_color)
+        p.drawPath(path)
+        p.end()
+
+        self._cached_sprite_key = key
+        self._cached_sprite = img
+        return img
+
     def paintEvent(self, event) -> None:
+        t_paint0 = time.perf_counter() if self._console_logs else 0.0
         try:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.translate(self.CANVAS_HALF, self.CANVAS_HALF)
 
             s = self._effective_scale()
+            phys = self.physics
 
-            # 1. Soft Presentation Mode radial halo (pre-cached QRadialGradient)
-            if self.physics.halo_fade > 0.01 and self._halo_brush is not None and self._halo_radius_px > 1.0:
-                painter.save()
-                painter.setOpacity(self.physics.halo_fade)
+            # 1. Soft Presentation Mode radial halo (pre-cached QRadialGradient, no save/restore)
+            if phys.halo_fade > 0.01 and self._halo_brush is not None and self._halo_radius_px > 1.0:
+                painter.setOpacity(phys.halo_fade)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(self._halo_brush)
                 painter.drawEllipse(
                     QPointF(0.0, 0.0), self._halo_radius_px, self._halo_radius_px
                 )
-                painter.restore()
+                painter.setOpacity(1.0)
 
-            # 2. Expanding left/right click ripples (clamped safely inside CANVAS_HALF)
-            for r in self.physics.ripples:
-                eased = 1.0 - (1.0 - r.progress) ** 2.2
-                base_r = (5.0 + 21.0 * eased) if self.cfg.presentation_mode else (4.0 + 18.0 * eased)
-                radius = min(float(self.CANVAS_HALF - 6), base_r * s)
-                cr, cg, cb, ca = r.color_rgba
-                alpha = int(ca * (1.0 - r.progress))
-                if alpha > 2:
-                    luma = 0.299 * cr + 0.587 * cg + 0.114 * cb
-                    if luma > 165.0:
-                        edge_r = min(float(self.CANVAS_HALF - 4), radius + 1.05 * min(s, 1.5))
-                        self._ripple_edge_pen.setColor(
-                            QColor(12, 14, 20, int(alpha * 0.48))
-                        )
-                        painter.setPen(self._ripple_edge_pen)
-                        painter.setBrush(Qt.BrushStyle.NoBrush)
-                        painter.drawEllipse(QPointF(0.0, 0.0), edge_r, edge_r)
+            # 2. Expanding glassy left/right click ripples (ease-out + tapering stroke)
+            if phys.ripples:
+                pres = self.cfg.presentation_mode
+                max_r = float(self.CANVAS_HALF - 6)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                for r in phys.ripples:
+                    prog = r.progress
+                    eased = 1.0 - (1.0 - prog) ** 2.7
+                    base_r = (5.0 + 22.0 * eased) if pres else (4.0 + 19.0 * eased)
+                    radius = base_r * s if base_r * s < max_r else max_r
+                    cr, cg, cb, ca = r.color_rgba
+                    alpha = int(ca * (1.0 - prog))
+                    if alpha > 2:
+                        luma = 0.299 * cr + 0.587 * cg + 0.114 * cb
+                        if luma > 165.0:
+                            edge_r = min(float(self.CANVAS_HALF - 4), radius + 1.05 * min(s, 1.5))
+                            self._ripple_edge_pen.setColor(
+                                QColor(12, 14, 20, int(alpha * 0.45))
+                            )
+                            painter.setPen(self._ripple_edge_pen)
+                            painter.drawEllipse(QPointF(0.0, 0.0), edge_r, edge_r)
 
-                    self._ripple_pen.setWidthF(max(1.4, (2.2 if self.cfg.presentation_mode else 1.8) * s))
-                    self._ripple_pen.setColor(QColor(cr, cg, cb, alpha))
-                    painter.setPen(self._ripple_pen)
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawEllipse(QPointF(0.0, 0.0), radius, radius)
+                        w_px = ((2.6 - 1.5 * prog) if pres else (2.2 - 1.2 * prog)) * s
+                        self._ripple_pen.setWidthF(max(1.0, w_px))
+                        self._ripple_pen.setColor(QColor(cr, cg, cb, alpha))
+                        painter.setPen(self._ripple_pen)
+                        painter.drawEllipse(QPointF(0.0, 0.0), radius, radius)
 
-            morphed_points, local_nodes = self.physics.compute_render_points()
-            path = closed_catmull_rom_path(morphed_points)
-
+            # Fast cached sprite blit when shape is settled (still rasterized from exact 64-pt Catmull-Rom!)
+            is_static = (
+                phys._state_settled
+                and phys.blob_morph <= 0.0005
+                and phys.blur_amt <= 0.01
+                and abs(phys.squish_scale - 1.0) < 1e-4
+                and abs(phys.dpi_factor - phys._cache_dpi_factor) < 1e-4
+            )
             use_opacity = self.cfg.cursor_opacity < 0.999
-            if use_opacity:
-                painter.save()
-                painter.setOpacity(self.cfg.cursor_opacity)
+            if is_static:
+                sprite = self._get_static_sprite(s)
+                half = self._cached_sprite_half
+                painter.drawImage(-half, -half, sprite)
+                if use_opacity:
+                    painter.setOpacity(self.cfg.cursor_opacity)
+            else:
+                ox, oy, ldx, ldy = phys.compute_render_xy()
+                path = closed_catmull_rom_path_xy(ox, oy)
+                if use_opacity:
+                    painter.setOpacity(self.cfg.cursor_opacity)
 
-            blur_amt = self.physics.blur_amt
-            reduce_fx = self.cfg.respect_windows_a11y and not self._a11y_animations
-            if blur_amt > 0.04 and not reduce_fx:
-                blur_reach = min(24.0, (11.5 * blur_amt) * s)
-                steps = 2 if self._battery_saver else 6
-                tail_ref = local_nodes[min(3, len(local_nodes) - 1)]
-                ref_len = math.hypot(tail_ref.x(), tail_ref.y())
-                if ref_len > 1.5:
-                    bx, by = tail_ref.x() / ref_len, tail_ref.y() / ref_len
-                else:
-                    bx, by = -self.physics.dir_x, -self.physics.dir_y
+                blur_amt = phys.blur_amt
+                reduce_fx = self.cfg.respect_windows_a11y and not self._a11y_animations
+                if blur_amt > 0.04 and not reduce_fx:
+                    blur_reach = min(24.0, (11.5 * blur_amt) * s)
+                    steps = 2 if self._battery_saver else 3
+                    intensity = 1.0 if blur_amt > 1.0 else blur_amt
+                    bo_col = self._blur_outline_color
+                    bf_col = self._blur_fill_color
+                    bo_pen = self._blur_outline_pen
 
-                intensity = min(1.0, blur_amt)
-                or_, og, ob, _ = self._base_outline_rgba
-                fr, fg, fb, _ = self._base_fill_rgba
-                for step_i in range(steps, 0, -1):
-                    frac = step_i / steps
-                    dist = blur_reach * frac
-                    alpha = int(round(56.0 * intensity * ((1.0 - frac * 0.78) ** 1.5)))
-                    if alpha <= 2:
-                        continue
-                    self._blur_outline_pen.setColor(QColor(or_, og, ob, alpha))
-                    self._blur_fill_color.setRgb(fr, fg, fb, alpha)
-                    painter.save()
-                    painter.translate(bx * dist, by * dist)
-                    painter.setPen(self._blur_outline_pen)
-                    painter.setBrush(self._blur_fill_color)
-                    painter.drawPath(path)
-                    painter.restore()
+                    # Curved shutter blur hugs the trailing spine nodes instead of a straight ray
+                    ref_x = ldx[3]
+                    ref_y = ldy[3]
+                    ref_len = math.hypot(ref_x, ref_y)
+                    if ref_len > 1.5:
+                        fb_bx, fb_by = ref_x / ref_len, ref_y / ref_len
+                    else:
+                        fb_bx, fb_by = -phys.dir_x, -phys.dir_y
 
-            painter.save()
-            painter.translate(0.55 * s, 1.2 * s)
-            painter.setPen(self._shadow_pen)
-            painter.setBrush(self._shadow_brush)
-            painter.drawPath(path)
-            painter.restore()
+                    for step_i in range(steps, 0, -1):
+                        frac = step_i / steps
+                        alpha = int(round(68.0 * intensity * ((1.0 - frac * 0.72) ** 1.45)))
+                        if alpha <= 2:
+                            continue
+                        ni = min(len(ldx) - 1, step_i * 2 - 1)
+                        nx_, ny_ = ldx[ni], ldy[ni]
+                        nl = math.hypot(nx_, ny_)
+                        if nl > 1.5:
+                            dx_g = (nx_ / nl) * blur_reach * frac
+                            dy_g = (ny_ / nl) * blur_reach * frac
+                        else:
+                            dx_g = fb_bx * blur_reach * frac
+                            dy_g = fb_by * blur_reach * frac
 
-            or_, og, ob, oa = self._base_outline_rgba
-            main_oa = max(180, oa - int(min(32.0, blur_amt * 18.0)))
-            self._outline_pen.setColor(QColor(or_, og, ob, main_oa))
-            painter.setPen(self._outline_pen)
-            painter.setBrush(self._fill_color)
-            painter.drawPath(path)
+                        bo_col.setAlpha(alpha)
+                        bf_col.setAlpha(alpha)
+                        painter.translate(dx_g, dy_g)
+                        if step_i == 1:
+                            bo_pen.setColor(bo_col)
+                            painter.setPen(bo_pen)
+                        else:
+                            # Soft optical fill-only on distant shutter ghosts (smoother + skips extra QStroker passes)
+                            painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(bf_col)
+                        painter.drawPath(path)
+                        painter.translate(-dx_g, -dy_g)
+
+                sh_dx, sh_dy = 0.55 * s, 1.2 * s
+                painter.translate(sh_dx, sh_dy)
+                painter.setPen(self._shadow_pen)
+                painter.setBrush(self._shadow_brush)
+                painter.drawPath(path)
+                painter.translate(-sh_dx, -sh_dy)
+
+                or_, og, ob, oa = self._base_outline_rgba
+                main_oa = max(180, oa - int(min(32.0, blur_amt * 18.0)))
+                if self._outline_color.alpha() != main_oa:
+                    self._outline_color.setAlpha(main_oa)
+                    self._outline_pen.setColor(self._outline_color)
+                painter.setPen(self._outline_pen)
+                painter.setBrush(self._fill_color)
+                painter.drawPath(path)
+
             # 5. Crisp rotating spinner overlay for 'wait' and 'progress' states
-            st = self.physics.active_state
-            if st in ("wait", "progress") and self.physics.blob_morph < 0.75:
-                fade = max(0.0, 1.0 - self.physics.blob_morph * 1.4)
+            st = phys.active_state
+            if st in ("wait", "progress") and phys.blob_morph < 0.75:
+                fade = max(0.0, 1.0 - phys.blob_morph * 1.4)
                 t = time.perf_counter()
-                # Clockwise rotation with elastic breathing arc sweep (90° -> 185°)
                 start_deg = -(t * 360.0) % 360.0
-                span_deg = -(90.0 + 95.0 * (0.5 + 0.5 * math.sin(t * 3.6)))
+                span_deg = -(90.0 + 95.0 * (0.5 + 0.5 * math.sin(t * 3.8)))
 
                 if st == "wait":
                     cx, cy = 0.0, 0.0
-                    rad = 4.6 * s * self.physics.squish_scale
+                    rad = 4.6 * s * phys.squish_scale
                     arc_w = 2.1 * s
                 else:
-                    # Mini spinner badge tucked neatly beside the arrow wing
                     cx, cy = 12.2 * s, 14.8 * s
                     badge_r = 5.1 * s
                     rad = 2.75 * s
                     arc_w = 1.65 * s
+                    self._spinner_track_color.setAlpha(int(245 * fade))
                     self._spinner_track_pen.setWidthF(1.5 * s)
-                    self._spinner_track_pen.setColor(QColor(or_, og, ob, int(245 * fade)))
+                    self._spinner_track_pen.setColor(self._spinner_track_color)
+                    self._spinner_badge_fill.setAlpha(int(255 * fade))
                     painter.setPen(self._spinner_track_pen)
-                    painter.setBrush(
-                        QColor(
-                            self._base_fill_rgba[0],
-                            self._base_fill_rgba[1],
-                            self._base_fill_rgba[2],
-                            int(255 * fade),
-                        )
-                    )
+                    painter.setBrush(self._spinner_badge_fill)
                     painter.drawEllipse(QPointF(cx, cy), badge_r, badge_r)
 
                 rect = QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0)
+                self._spinner_track_color.setAlpha(int(55 * fade))
                 self._spinner_track_pen.setWidthF(arc_w * 0.85)
-                self._spinner_track_pen.setColor(QColor(or_, og, ob, int(55 * fade)))
+                self._spinner_track_pen.setColor(self._spinner_track_color)
                 painter.setPen(self._spinner_track_pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawEllipse(rect)
 
+                self._spinner_arc_color.setAlpha(int(255 * fade))
                 self._spinner_arc_pen.setWidthF(arc_w)
-                self._spinner_arc_pen.setColor(QColor(or_, og, ob, int(255 * fade)))
+                self._spinner_arc_pen.setColor(self._spinner_arc_color)
                 painter.setPen(self._spinner_arc_pen)
                 painter.drawArc(rect, int(start_deg * 16), int(span_deg * 16))
 
             if use_opacity:
-                painter.restore()
+                painter.setOpacity(1.0)
+            if self._console_logs:
+                self._dbg_last_paint_ms = (time.perf_counter() - t_paint0) * 1000.0
 
         except Exception:
             self._fail_safe_abort()

@@ -2,6 +2,14 @@
 
 Here's what's planned next for Fluid Cursor. Nothing here is set in stone — ideas and bug reports in **[Issues](https://github.com/Parthsadaria/fluid-cursor/issues)** help shape what gets built first!
 
+## Shipped in v1.2.0
+
+- [x] **Faster Morph & Render Pipeline** — flat-float blob/Catmull-Rom math, HiDPI cached still cursor sprite, 3-pass curved blur
+- [x] **Smoother Feel** — soft `tanh` tail turns, snappier return, livelier click squish, subtle ~2% landing settle pop, tapering ripples
+- [x] **Startup & Scheduling Polish** — pre-warmed sprite/blur, `gc.freeze()`, no early working-set trim, `THREAD_PRIORITY_ABOVE_NORMAL`
+- [x] **DPI & Taskbar Fixes** — physical `ptScreenPos` Win32 checks, `DWMWA_CLOAKED` occlusion guard, `nativeEvent` crash fix
+- [x] **Live `--console` Logs** — real-time `fps`, `tick`, `paint`, `state`, `yield`, and `[SPIKE]` timing breakdowns
+
 ## Shipped in v1.1.0
 
 - [x] **First-Run Welcome Screen** — pick feel + look, see **`Ctrl+Alt+Q`**, **`Ctrl+Alt+P`**, and tray controls

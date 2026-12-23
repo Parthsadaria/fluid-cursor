@@ -25,6 +25,13 @@ try:
     shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 except OSError:
     shell32 = None
+try:
+    dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+except OSError:
+    dwmapi = None
+
+GW_HWNDPREV = 3
+DWMWA_CLOAKED = 14
 
 HCURSOR = wintypes.HANDLE
 
@@ -37,7 +44,10 @@ WS_EX_NOACTIVATE = 0x08000000
 HWND_TOPMOST = wintypes.HWND(-1)
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOREDRAW = 0x0008
 SWP_NOACTIVATE = 0x0010
+SWP_NOOWNERZORDER = 0x0200
 
 SPI_SETCURSORS = 0x0057
 SPI_GETCLIENTAREAANIMATION = 0x1042
@@ -160,6 +170,24 @@ user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
 
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindow.restype = wintypes.HWND
+
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetWindowRect.restype = wintypes.BOOL
+
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+
+if dwmapi is not None:
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
 user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
 user32.GetWindowTextLengthW.restype = ctypes.c_int
 
@@ -263,6 +291,8 @@ class _SYSTEM_POWER_STATUS(ctypes.Structure):
 
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.ShowWindow.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
 
 user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 user32.GetSystemMetrics.restype = ctypes.c_int
@@ -295,8 +325,8 @@ def restore_system_cursors() -> None:
 
 
 def hide_window_hard(hwnd: int) -> None:
-    """Explicitly calls ShowWindow(SW_HIDE) so transparent topmost overlays stop compositing."""
-    if hwnd:
+    """Explicitly calls ShowWindow(SW_HIDE) only when visible so DWM stops compositing."""
+    if hwnd and user32.IsWindowVisible(hwnd):
         user32.ShowWindow(hwnd, SW_HIDE)
 
 
@@ -330,7 +360,9 @@ def is_battery_saver_on() -> bool:
 
 
 def is_shell_flyout_foreground(overlay_hwnd: int) -> bool:
-    """Backup check for Start Menu / Search / Shell flyouts when GetWindowBand fails."""
+    """Backup check for Start Menu / Search / Shell flyouts when not in UIAccess."""
+    if get_window_band(overlay_hwnd) == ZBID_UIACCESS:
+        return False
     fg = user32.GetForegroundWindow()
     if not fg or int(fg) == overlay_hwnd:
         return False
@@ -438,16 +470,10 @@ class HeartbeatWriter:
 
 
 def apply_click_through_style(hwnd: int) -> None:
+    needed = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
     ex_style = _GetWindowLongPtr(hwnd, GWL_EXSTYLE)
-    _SetWindowLongPtr(
-        hwnd,
-        GWL_EXSTYLE,
-        ex_style
-        | WS_EX_LAYERED
-        | WS_EX_TRANSPARENT
-        | WS_EX_TOOLWINDOW
-        | WS_EX_NOACTIVATE,
-    )
+    if (ex_style & needed) != needed:
+        _SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex_style | needed)
 
 
 def ensure_window_topmost(hwnd: int) -> None:
@@ -458,7 +484,7 @@ def ensure_window_topmost(hwnd: int) -> None:
         0,
         0,
         0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER,
     )
 
 
@@ -467,13 +493,24 @@ def get_foreground_hwnd() -> int:
     return int(h) if h else 0
 
 
+_BAND_CACHE: dict[int, tuple[float, int]] = {}
+_WIN_META_CACHE: dict[int, tuple[float, str, str]] = {}
+_WIN_CACHE_MAX = 64
+
+
 def get_window_band(hwnd: int) -> int:
     if _GetWindowBand is None or not hwnd:
         return ZBID_DESKTOP
+    now = time.monotonic()
+    hit = _BAND_CACHE.get(hwnd)
+    if hit is not None and (now - hit[0]) < 0.35:
+        return hit[1]
     band = wintypes.DWORD(ZBID_DESKTOP)
-    if _GetWindowBand(hwnd, ctypes.byref(band)):
-        return int(band.value)
-    return ZBID_DESKTOP
+    val = int(band.value) if _GetWindowBand(hwnd, ctypes.byref(band)) else ZBID_DESKTOP
+    if len(_BAND_CACHE) >= _WIN_CACHE_MAX:
+        _BAND_CACHE.pop(next(iter(_BAND_CACHE)))
+    _BAND_CACHE[hwnd] = (now, val)
+    return val
 
 
 def is_higher_band_obstructing(overlay_hwnd: int, cursor_x: int, cursor_y: int) -> bool:
@@ -499,9 +536,55 @@ def is_higher_band_obstructing(overlay_hwnd: int, cursor_x: int, cursor_y: int) 
     return False
 
 
+def is_occluded_by_upper_window(overlay_hwnd: int, phys_x: int, phys_y: int) -> bool:
+    """
+    Returns True if a visible non-cloaked window visually sits ABOVE overlay_hwnd
+    and covers physical point (phys_x, phys_y) — e.g. Win11 Taskbar (band=1) or menus.
+    """
+    if not overlay_hwnd or get_window_band(overlay_hwnd) == ZBID_UIACCESS:
+        return False
+    rc = wintypes.RECT()
+    cloaked = wintypes.DWORD(0)
+    cls_buf = ctypes.create_unicode_buffer(64)
+    w = user32.GetWindow(wintypes.HWND(overlay_hwnd), GW_HWNDPREV)
+    for _ in range(32):
+        if not w:
+            break
+        if user32.IsWindowVisible(w):
+            is_cloaked = False
+            if dwmapi is not None:
+                cloaked.value = 0
+                if (
+                    dwmapi.DwmGetWindowAttribute(
+                        w, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+                    )
+                    == 0
+                    and cloaked.value != 0
+                ):
+                    is_cloaked = True
+            if not is_cloaked and user32.GetWindowRect(w, ctypes.byref(rc)):
+                rw = rc.right - rc.left
+                rh = rc.bottom - rc.top
+                if rw >= 60 and rh >= 30 and rc.left <= phys_x < rc.right and rc.top <= phys_y < rc.bottom:
+                    ex = _GetWindowLongPtr(w, GWL_EXSTYLE)
+                    if (ex & WS_EX_TRANSPARENT) != 0:
+                        user32.GetClassNameW(w, cls_buf, 64)
+                        if cls_buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                            w = user32.GetWindow(w, GW_HWNDPREV)
+                            continue
+                    return True
+        w = user32.GetWindow(w, GW_HWNDPREV)
+    return False
+
+
 def _read_window_title_and_exe(hwnd: int) -> tuple[str, str]:
     if not hwnd:
         return "", ""
+
+    now = time.monotonic()
+    hit = _WIN_META_CACHE.get(hwnd)
+    if hit is not None and (now - hit[0]) < 1.25:
+        return hit[1], hit[2]
 
     title = ""
     length = user32.GetWindowTextLengthW(hwnd)
@@ -524,6 +607,9 @@ def _read_window_title_and_exe(hwnd: int) -> tuple[str, str]:
             finally:
                 kernel32.CloseHandle(h_proc)
 
+    if len(_WIN_META_CACHE) >= _WIN_CACHE_MAX:
+        _WIN_META_CACHE.pop(next(iter(_WIN_META_CACHE)))
+    _WIN_META_CACHE[hwnd] = (now, title, exe)
     return title, exe
 
 
@@ -670,6 +756,18 @@ def end_high_res_timer() -> None:
             winmm.timeEndPeriod(1)
         except Exception:
             pass
+
+
+def boost_thread_priority() -> bool:
+    """Gently lifts the cursor UI thread to THREAD_PRIORITY_ABOVE_NORMAL (1) to cut scheduler stalls."""
+    try:
+        kernel32.GetCurrentThread.argtypes = []
+        kernel32.GetCurrentThread.restype = wintypes.HANDLE
+        kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        kernel32.SetThreadPriority.restype = wintypes.BOOL
+        return bool(kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 1))
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -846,6 +944,7 @@ class SafeSystemCursorManager:
         self._xor_mask = (ctypes.c_ubyte * 128)(*([0x00] * 128))
         self._handle_to_state: dict[int, str] = {}
         self._cursor_info = CURSORINFO(cbSize=ctypes.sizeof(CURSORINFO))
+        self.last_phys_pos: tuple[int, int] = (0, 0)
 
         self._console_cb = PHANDLER_ROUTINE(self._on_console_event)
         kernel32.SetConsoleCtrlHandler(self._console_cb, True)
@@ -869,11 +968,16 @@ class SafeSystemCursorManager:
         Returns (os_cursor_visible, state_name, is_custom_cursor, h_cursor_int).
         is_custom_cursor is True whenever a website/app sets a private non-system HCURSOR
         (e.g. CSS cursor: url(...), Chromium cursor: none blank cursor, Figma/Photoshop tools).
+        Also caches physical screen position in self.last_phys_pos at zero extra syscall cost.
         """
         self._cursor_info.cbSize = ctypes.sizeof(CURSORINFO)
         if not user32.GetCursorInfo(ctypes.byref(self._cursor_info)):
             return True, "arrow", False, 0
 
+        self.last_phys_pos = (
+            int(self._cursor_info.ptScreenPos.x),
+            int(self._cursor_info.ptScreenPos.y),
+        )
         visible = (self._cursor_info.flags & CURSOR_SHOWING) != 0
         suppressed = (self._cursor_info.flags & CURSOR_SUPPRESSED) != 0
         h_val = int(self._cursor_info.hCursor) if self._cursor_info.hCursor else 0

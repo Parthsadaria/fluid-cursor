@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Parthsadaria/fluid-cursor/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v1.1.0-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.1.0" />
+    <img src="https://img.shields.io/badge/Download-v1.2.0-0D99FF?style=for-the-badge&logo=windows&logoColor=white" alt="Download v1.2.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%26%2011%20(64--bit)-111318?style=for-the-badge" alt="Windows 10 & 11" />
   <img src="https://img.shields.io/badge/License-MIT-00C97E?style=for-the-badge" alt="MIT License" />
@@ -71,7 +71,7 @@ Right-click the tray icon and hit **Open Settings…**. It opens a clean 2-colum
 
 ## Download & Setup
 
-1. Grab **`FluidCursor-v1.1.0-win64.zip`** (~23 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
+1. Grab **`FluidCursor-v1.2.0-win64.zip`** (~23 MB) from **[Releases](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
 2. **Unzip** it anywhere you like (e.g. `Documents\FluidCursor`).
 3. Double-click **`FluidCursor.exe`**.
 
@@ -84,6 +84,7 @@ That's it. You'll see a small dart icon in your Windows system tray.
 | **Quick Theme / Spotlight** | Right-click tray icon |
 | **Start with Windows** | Toggle inside **Settings → Smart** or the tray menu |
 | **Emergency Reset** | Press **`Ctrl + Alt + Q`** anywhere |
+| **Live Debug Logs** | Run `FluidCursor.exe --console` (or `python run.py --console`) |
 | **Quit Cleanly** | Right-click tray icon → **Quit & Restore Cursor** |
 
 > Need more detail? Check **[Getting Started](docs/getting-started.md)** or **[Troubleshooting](docs/troubleshooting.md)**.

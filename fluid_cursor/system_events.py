@@ -1,11 +1,11 @@
-"""Native Win32 system transition & Raw Input listener integrated into Qt's event loop."""
+"""Dedicated hidden message window for Win32 system transitions (zero impact on main event loop)."""
 
 from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
 
-from PyQt6.QtCore import QAbstractNativeEventFilter
+from PyQt6.QtWidgets import QWidget
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 try:
@@ -17,7 +17,6 @@ WM_QUERYENDSESSION = 0x0011
 WM_ENDSESSION = 0x0016
 WM_SETTINGCHANGE = 0x001A
 WM_DISPLAYCHANGE = 0x007E
-WM_INPUT = 0x00FF
 WM_POWERBROADCAST = 0x0218
 WM_WTSSESSION_CHANGE = 0x02B1
 
@@ -37,10 +36,6 @@ EVENT_SYSTEM_DESKTOPSWITCH = 0x0020
 WINEVENT_OUTOFCONTEXT = 0x0000
 WINEVENT_SKIPOWNPROCESS = 0x0002
 
-RIDEV_INPUTSINK = 0x00000100
-HID_USAGE_PAGE_GENERIC = 0x01
-HID_USAGE_GENERIC_MOUSE = 0x02
-
 
 class _MSG(ctypes.Structure):
     _fields_ = [
@@ -50,15 +45,6 @@ class _MSG(ctypes.Structure):
         ("lParam", wintypes.LPARAM),
         ("time", wintypes.DWORD),
         ("pt", wintypes.POINT),
-    ]
-
-
-class _RAWINPUTDEVICE(ctypes.Structure):
-    _fields_ = [
-        ("usUsagePage", wintypes.USHORT),
-        ("usUsage", wintypes.USHORT),
-        ("dwFlags", wintypes.DWORD),
-        ("hwndTarget", wintypes.HWND),
     ]
 
 
@@ -72,13 +58,6 @@ WINEVENTPROC = ctypes.WINFUNCTYPE(
     wintypes.DWORD,
     wintypes.DWORD,
 )
-
-user32.RegisterRawInputDevices.argtypes = [
-    ctypes.POINTER(_RAWINPUTDEVICE),
-    wintypes.UINT,
-    wintypes.UINT,
-]
-user32.RegisterRawInputDevices.restype = wintypes.BOOL
 
 user32.SetWinEventHook.argtypes = [
     wintypes.DWORD,
@@ -101,27 +80,30 @@ if wtsapi32 is not None:
     wtsapi32.WTSUnRegisterSessionNotification.restype = wintypes.BOOL
 
 
-class SystemEventListener(QAbstractNativeEventFilter):
-    """Receives WTS, power, display, theme, logoff, UAC desktop switch, and Raw Input events."""
+class SystemEventListener(QWidget):
+    """
+    Hidden 0x0 helper window that receives broadcast system events
+    (lock/unlock, RDP, sleep/resume, display change, theme, logoff, UAC)
+    without installing a global QApplication nativeEventFilter.
+    """
+
+    raw_input_active = False
 
     def __init__(self, overlay) -> None:
-        super().__init__()
+        super().__init__(None)
         self.overlay = overlay
         self._hwnd = 0
         self._wts_registered = False
-        self._raw_registered = False
         self._winevent_hook = None
         self._winevent_cb = WINEVENTPROC(self._on_desktop_switch)
+        self.resize(0, 0)
 
-    @property
-    def raw_input_active(self) -> bool:
-        return self._raw_registered
-
-    def attach(self, hwnd: int) -> None:
+    def attach(self, _overlay_hwnd: int = 0) -> None:
+        hwnd = int(self.winId())
         if not hwnd or hwnd == self._hwnd:
             return
         self.detach()
-        self._hwnd = int(hwnd)
+        self._hwnd = hwnd
 
         if wtsapi32 is not None:
             try:
@@ -132,21 +114,6 @@ class SystemEventListener(QAbstractNativeEventFilter):
                 )
             except Exception:
                 self._wts_registered = False
-
-        try:
-            rid = _RAWINPUTDEVICE(
-                HID_USAGE_PAGE_GENERIC,
-                HID_USAGE_GENERIC_MOUSE,
-                RIDEV_INPUTSINK,
-                wintypes.HWND(self._hwnd),
-            )
-            self._raw_registered = bool(
-                user32.RegisterRawInputDevices(
-                    ctypes.byref(rid), 1, ctypes.sizeof(_RAWINPUTDEVICE)
-                )
-            )
-        except Exception:
-            self._raw_registered = False
 
         try:
             self._winevent_hook = user32.SetWinEventHook(
@@ -175,7 +142,6 @@ class SystemEventListener(QAbstractNativeEventFilter):
             except Exception:
                 pass
         self._wts_registered = False
-        self._raw_registered = False
         self._hwnd = 0
 
     def _on_desktop_switch(
@@ -183,7 +149,8 @@ class SystemEventListener(QAbstractNativeEventFilter):
     ) -> None:
         self.overlay.on_desktop_switch()
 
-    def nativeEventFilter(self, event_type, message):
+    def nativeEvent(self, event_type, message):
+        # Never call super().nativeEvent() on PyQt6 Windows — it triggers an access violation in winId().
         if event_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
             return False, 0
         try:
@@ -197,9 +164,7 @@ class SystemEventListener(QAbstractNativeEventFilter):
         m = msg.message
         wp = int(msg.wParam)
 
-        if m == WM_INPUT:
-            self.overlay.wake_from_raw_input()
-        elif m in (WM_QUERYENDSESSION, WM_ENDSESSION):
+        if m in (WM_QUERYENDSESSION, WM_ENDSESSION):
             self.overlay.on_session_ending(m == WM_ENDSESSION and bool(wp))
         elif m == WM_WTSSESSION_CHANGE:
             if wp in (WTS_SESSION_LOCK, WTS_REMOTE_DISCONNECT, WTS_CONSOLE_DISCONNECT):

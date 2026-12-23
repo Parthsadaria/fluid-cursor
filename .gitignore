@@ -9,3 +9,6 @@ __pycache__/
 
 # Legacy single-file prototype
 website.html
+
+# Experimental native C++ prototype
+fluid_cursor_native/

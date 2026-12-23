@@ -5,7 +5,7 @@ Getting Fluid Cursor running takes less than 30 seconds.
 ## 1. Download & Unzip
 
 1. Go to the **[Latest Release](https://github.com/Parthsadaria/fluid-cursor/releases/latest)**.
-2. Download **`FluidCursor-v1.1.0-win64.zip`** (~23 MB).
+2. Download **`FluidCursor-v1.2.0-win64.zip`** (~23 MB).
 3. Right-click the `.zip` → **Extract All…** and place the folder somewhere permanent, like `C:\Users\<You>\Documents\FluidCursor`.
 
 > **Tip:** Don't run `FluidCursor.exe` directly from inside the zip preview window — extract the folder first so Windows can load its companion `_internal` folder and save your `config.json`.
@@ -44,6 +44,6 @@ Once launched:
 
 1. Turn off **Start with Windows** in the tray menu (if enabled).
 2. Click **Quit & Restore Cursor**.
-3. Delete the extracted `FluidCursor-v1.1.0` folder.
+3. Delete the extracted `FluidCursor-v1.2.0` folder.
 
 That's it — nothing is left modifying your system cursors.

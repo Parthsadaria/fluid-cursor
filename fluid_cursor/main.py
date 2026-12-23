@@ -23,6 +23,7 @@ from .win32_safety import (
     SafeSystemCursorManager,
     SingleInstanceGuard,
     begin_high_res_timer,
+    boost_thread_priority,
     end_high_res_timer,
     restore_system_cursors,
     signal_existing_instance,
@@ -63,6 +64,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--uiaccess", action="store_true", help="Elevate to ZBID_UIACCESS (above Alt+Tab)")
     p.add_argument("--background", action="store_true", help="Run silently in tray without CMD prompt")
     p.add_argument("--no-tray", action="store_true", help="Disable Windows system tray icon")
+    p.add_argument("--console", action="store_true", help="Show real-time FPS, latency, and yield logs")
     p.add_argument("--welcome", action="store_true", help="Open first-run welcome screen")
     p.add_argument("--startup", choices=["on", "off", "status"], help="Configure Windows startup and exit")
     p.add_argument("--stretch", type=float, help="Tail stretch (0.2-2.5)")
@@ -76,8 +78,27 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def _ensure_console_attached() -> None:
+    """Attaches a live console window when launched with --console from pythonw/GUI exe."""
+    if sys.stdout is not None:
+        try:
+            sys.stdout.isatty()
+            return
+        except Exception:
+            pass
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if k32.AllocConsole():
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    except Exception:
+        pass
+
+
 def main() -> None:
     args = parse_args()
+    if args.console:
+        _ensure_console_attached()
 
     if args._watchdog is not None:
         from .win32_safety import run_watchdog_loop
@@ -159,6 +180,7 @@ def main() -> None:
         cfg.save()
 
     timer_boosted = begin_high_res_timer()
+    boost_thread_priority()
     cursor_mgr = SafeSystemCursorManager()
 
     app = QApplication(sys.argv)
@@ -170,7 +192,6 @@ def main() -> None:
 
     overlay = FluidCursorOverlay(cfg, cursor_mgr, cmd_queue, reply_queue)
     event_listener = SystemEventListener(overlay)
-    app.installNativeEventFilter(event_listener)
     overlay.attach_system_hooks(instance_guard=instance_guard, event_listener=event_listener)
 
     def _cleanup_all() -> None:
@@ -214,7 +235,11 @@ def main() -> None:
 
         overlay.show()
         event_listener.attach(int(overlay.winId()))
-        QTimer.singleShot(450, lambda: (gc.collect(), trim_working_set()))
+        if args.console:
+            overlay.enable_console_logs(True)
+        # Freeze startup objects so Gen-2 GC stays out of the way WITHOUT trimming active working set
+        # (calling trim_working_set() 450ms after launch caused page-fault stutter during early moves).
+        QTimer.singleShot(800, gc.freeze)
         if cfg.check_updates:
             QTimer.singleShot(4000, lambda: overlay.check_for_updates(manual=False))
         if args.welcome or not cfg.first_run_done:
@@ -222,6 +247,7 @@ def main() -> None:
 
         interactive = (
             not args.background
+            and not args.console
             and sys.stdin is not None
             and hasattr(sys.stdin, "isatty")
             and sys.stdin.isatty()

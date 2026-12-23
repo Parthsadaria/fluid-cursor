@@ -2,6 +2,26 @@
 
 All notable updates to **Fluid Cursor**.
 
+## v1.2.0 — Faster Motion, Sharper Sprite & Live Console Logs
+
+### Performance
+- **Faster morph math:** rewrote the curved tail and Catmull-Rom path builder in [geometry.py](fluid_cursor/geometry.py) and [physics.py](fluid_cursor/physics.py) using flat float lists and reused buffers instead of creating hundreds of `QPointF` objects per frame (flick CPU math `0.81 ms` → `0.27 ms`)
+- **HiDPI cached still cursor:** settled cursor shapes (and the base behind `wait`/`progress` spinners) are drawn once at exact monitor DPI (`dpr`) and reused until shape, size, theme, or opacity changes — fixes the blurry still cursor on 125%+ DPI displays
+- **Cheaper motion blur:** cut blur passes from 6 to 3 (`2` on Battery Saver), switched distant ghosts to fill-only, and switched shadow/blur pens to `BevelJoin` (`~3.36 ms` → `~1.39 ms` offline; `0.53–1.20 ms` live at `136–144 FPS`)
+- **Skip pointless repaints:** normal slow moves skip repainting when the shape isn't changing, while keeping repaints active during curved flicks so trails never freeze
+- **Smoother startup:** removed `trim_working_set()` from the 450 ms startup timer (no more page-fault stutter right as you start moving), pre-warmed the HiDPI sprite and one curved blur draw at startup, added `gc.freeze()`, and set the cursor thread to `THREAD_PRIORITY_ABOVE_NORMAL`
+
+### Feel & Polish
+- **Softer curved turns:** replaced the hard angle cap on the tail spine with a soft `tanh` clamp so tight turns bend smoothly
+- **Curved blur:** motion blur ghosts now hug the curved tail spine instead of sticking straight out
+- **Snappier timing & clicks:** quicker melt-in (`0.032`) and snap-back (`0.042`), livelier click squish spring (`540 / 22`), a subtle ~2% landing settle pop after brisk flicks (tip stays pinned at `(0, 0)`), and smoother tapering click ripples
+
+### Fixes & Tools
+- **Fixed `nativeEvent` crash:** moved system transition listening in [system_events.py](fluid_cursor/system_events.py) to a hidden `0×0` helper widget without calling `super().nativeEvent()` on PyQt6 Windows
+- **Fixed 125%+ DPI hit detection:** Win32 checks (`is_higher_band_obstructing`, `is_occluded_by_upper_window`, `match_app_rule`, DPI lookup) now use exact physical coords from `CURSORINFO.ptScreenPos` instead of logical Qt coords
+- **Taskbar & popup guard:** added `DWMWA_CLOAKED`-aware `is_occluded_by_upper_window()` plus cached window band/metadata TTLs so the cursor yields cleanly instead of vanishing behind the Windows 11 taskbar
+- **Added `--console`:** prints live `fps`, `tick`, `paint`, `state`, `morph`, `dpi`, `yield`, and `[SPIKE]` breakdowns in real time (zero overhead when off)
+
 ## v1.1.0 — Reliability, System Transitions & QoL
 
 ### Safety & Stability
